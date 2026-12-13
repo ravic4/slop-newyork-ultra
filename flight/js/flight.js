@@ -36,7 +36,7 @@ export const AIRCRAFT = {
     // turbine to Mach 3, then the scramjet takes over
     mach: (M) => (M < 3 ? 1 + 0.7 * M : (1 + 0.7 * 3) * (1 + 0.45 * Math.min(M - 3, 3.2))), designMach: 6.1,
     rates: { pitch: 0.32, roll: 1.7, yaw: 0.16 }, gMax: 4, gMin: -1.5, qRef: 22000,
-    gearHeight: 1.9, crashSink: 4, cockpit: [0, 1.4, -6], camDist: 34, weapons: { gun: 0, missiles: 4, bombs: 2, flares: 40 },
+    gearHeight: 1.9, crashSink: 4, cockpit: [0, 1.4, -6], camDist: 34, weapons: { gun: 0, missiles: 4, bombs: 8, flares: 40 },
     bodyRadius: 10
   },
   umbra: {
@@ -198,8 +198,11 @@ export class Aircraft {
     // protections: G limit, and an angle-of-attack ceiling just under the stall
     if (pitchCmd > 0 && nz > s.gMax) pitchCmd = Math.min(pitchCmd, -0.15 * (nz - s.gMax));
     const aMax = s.alphaStall * 0.95;
-    if (pitchCmd > 0 && alpha > aMax * 0.85) pitchCmd *= Math.max(0, (aMax - alpha) / (aMax * 0.15));
-    if (alpha > aMax) pitchCmd = Math.min(pitchCmd, -(alpha - aMax) * 3);
+    // (angle of attack only means something with real airflow over the wing)
+    if (V > 20 && !this.onGround) {
+      if (pitchCmd > 0 && alpha > aMax * 0.85) pitchCmd *= Math.max(0, (aMax - alpha) / (aMax * 0.15));
+      if (alpha > aMax) pitchCmd = Math.min(pitchCmd, -(alpha - aMax) * 3);
+    }
     if (pitchCmd < 0 && nz < s.gMin) pitchCmd = 0;
     // Stick centred: the fly-by-wire holds the flight path angle it had when you let go (to 33° of bank)
     const vUp = V > 1 ? this.vel.dot(up) / V : 0;

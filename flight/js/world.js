@@ -397,11 +397,20 @@ export class World {
           u.cool = u.reload * (0.8 + Math.random() * 0.4);
           const muzzle = this.muzzle(u);
           // high-angle ballistic shot: solve the 45-60° lob in the local vertical plane
-          const up = _v.copy(u.pos).normalize();
-          const to = t.unit.pos.clone().sub(muzzle);
-          const horiz = to.clone().addScaledVector(up, -to.dot(up));
-          const d = horiz.length() * (0.96 + Math.random() * 0.08);
+          const up = _v.copy(u.pos).normalize().clone();
           const angle = 55 * Math.PI / 180;
+          // lead the target: where it will be when the shell arrives (two passes refine the flight time)
+          let aim = t.unit.pos.clone();
+          for (let pass = 0; pass < 2; pass++) {
+            const to0 = aim.clone().sub(muzzle);
+            const d0 = to0.addScaledVector(up, -to0.dot(up)).length();
+            const v0 = Math.sqrt((d0 * G0) / Math.sin(2 * angle));
+            const tof = (2 * v0 * Math.sin(angle)) / G0;
+            aim = t.unit.pos.clone().addScaledVector(t.unit.vel, tof);
+          }
+          const to = aim.sub(muzzle);
+          const horiz = to.clone().addScaledVector(up, -to.dot(up));
+          const d = horiz.length() * (0.985 + Math.random() * 0.03);
           const speed = Math.sqrt((d * G0) / Math.sin(2 * angle));
           const vel = horiz.normalize().multiplyScalar(speed * Math.cos(angle)).addScaledVector(up, speed * Math.sin(angle));
           this.shots.push({ pos: muzzle, vel, life: 80, side: u.side, dmg: 80, kind: 'shell', shooter: u, gravity: true, blast: 28, arty: true });
@@ -410,19 +419,19 @@ export class World {
           this.audio?.play('cannon', muzzle);
         }
       }
-    } else if ((u.kind === 'aa' || u.kind === 'destroyer') && player && !player.crashed && u.side === 'red') {
-      const d = player.pos.distanceTo(u.pos);
-      const agl = player.info.agl;
-      if (d < u.range && agl > 15) {
+    } else if ((u.kind === 'aa' || u.kind === 'destroyer') && this.aaTarget(u, player)) {
+      const tgt = this.aaTarget(u, player);
+      const d = tgt.pos.distanceTo(u.pos);
+      {
         const tof = d / 1000;
-        const aim = player.pos.clone().addScaledVector(player.vel, tof);
+        const aim = tgt.pos.clone().addScaledVector(tgt.vel, tof);
         this.aimTurret(u, aim, dt, 2.5);
         if (u.cool <= 0) {
           u.cool = u.reload;
           const muzzle = this.muzzle(u);
           const dir = aim.sub(muzzle).normalize();
           dir.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.02 + d / 200000)).normalize();
-          this.shots.push({ pos: muzzle, vel: dir.multiplyScalar(1000), life: d / 1000 + 0.6, side: 'red', dmg: 6, kind: 'flak', shooter: u, flak: true });
+          this.shots.push({ pos: muzzle, vel: dir.multiplyScalar(1000), life: d / 1000 + 0.6, side: u.side, dmg: 6, kind: 'flak', shooter: u, flak: true, aim: tgt });
           if (Math.random() < 0.5) this.fx.add(muzzle, dir.clone().multiplyScalar(1000), { kind: 'glow', rgb: [1, 0.6, 0.3], alpha: 0.9, s0: 1.3, s1: 1.3, life: d / 1000, drag: 0 });
         }
       }
@@ -445,6 +454,12 @@ export class World {
         this.fx.add(stern, null, { kind: 'smoke', rgb: [0.95, 0.97, 1], alpha: 0.35, s0: 8, s1: 30, life: 12, drag: 0 });
       }
     }
+  }
+
+  aaTarget(u, player) {
+    if (u.side === 'red' && player && !player.crashed && player.info.agl > 15 && player.pos.distanceTo(u.pos) < u.range) return player;
+    const t = this.nearestEnemy(u, (o) => o.air && !o.falling, u.range);
+    return t ? t.unit : null;
   }
 
   nearestEnemy(u, filter, range) {
@@ -510,7 +525,8 @@ export class World {
       // flak bursts at its fuse time near the target
       if (!hit && s.flak && s.life <= 0) {
         this.fx.add(s.pos, null, { kind: 'smoke', rgb: [0.12, 0.12, 0.12], alpha: 0.8, s0: 5, s1: 14, life: 3 });
-        if (player && s.pos.distanceTo(player.pos) < 35) this.emit('playerHit', { dmg: 5, cause: s.shooter });
+        if (s.side !== 'blue' && player && s.pos.distanceTo(player.pos) < 35) this.emit('playerHit', { dmg: 5, cause: s.shooter });
+        if (s.aim && s.aim.hp !== undefined && s.aim.alive && s.pos.distanceTo(s.aim.pos) < 35) this.damage(s.aim, 8, s.shooter);
         continue;
       }
       // the ground
@@ -594,12 +610,18 @@ export class World {
       const V = b.vel.length();
       const air = atmosphere(Math.max(0, b.pos.length() - R));
       b.vel.addScaledVector(up, -G0 * dt);
-      b.vel.multiplyScalar(1 - (0.5 * air.rho * V * 0.0006) * dt);
-      // guided bombs glide toward their target
+      // a streamlined 900 kg bomb: terminal velocity around 350 m/s near the ground
+      b.vel.multiplyScalar(1 - (0.5 * air.rho * V * 0.00012) * dt);
+      // guided bombs steer their fins toward the target: they turn the velocity, gravity still speeds them up
       if (b.target && b.target.alive !== false) {
-        const to = b.target.pos.clone().sub(b.pos);
-        const want = to.normalize().multiplyScalar(V);
-        b.vel.lerp(want, Math.min(1, dt * 0.9));
+        const to = b.target.pos.clone().sub(b.pos).normalize();
+        const dir = b.vel.clone().normalize();
+        const ang = dir.angleTo(to);
+        if (ang > 1e-4) {
+          const turn = Math.min(ang, (b.age < 1 ? 0.05 : 0.35) * dt);
+          const axis = dir.clone().cross(to).normalize();
+          b.vel.applyAxisAngle(axis, turn);
+        }
       }
       b.pos.addScaledVector(b.vel, dt);
       _m.lookAt(new THREE.Vector3(), b.vel.clone().normalize(), up);
