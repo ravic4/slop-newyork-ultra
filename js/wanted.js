@@ -396,9 +396,12 @@ export function createWantedSystem({ scene, trafficSystem, controllerManager, au
       target = 0; tx = u.x + Math.sin(u.heading); tz = u.z + Math.cos(u.heading);
     } else if (dist < (u.kind === 'tank' ? 25 : 38)) {
       // close in: lead the player a little, aim to ram (tanks keep a little distance and shoot)
-      const lead = u.kind === 'tank' ? 0 : Math.min(1.2, dist / 25);
+      const ps = Math.hypot(pv.x, pv.z);
+      const lead = u.kind === 'tank' ? 0 : Math.min(stars >= 3 ? 1.2 : 1.8, dist / 25);
       tx = px + pv.x * lead; tz = pz + pv.z * lead;
-      target = u.kind === 'tank' ? (dist > 18 ? 6 : 0) : Math.min(s.maxSpeed, Math.hypot(pv.x, pv.z) + 4 + dist * 0.4);
+      if (u.kind === 'tank') target = dist > 18 ? 6 : 0;
+      else if (ps < 4) target = Math.max(0, (dist - 5.5) * 0.7); // you've stopped: pull up alongside and arrest
+      else target = Math.min(s.maxSpeed, ps + (stars >= 3 ? 4 + dist * 0.4 : Math.min(6, 1 + dist * 0.3))); // 1-2 stars: cut you off; 3+: ram
       u.path = null;
     } else {
       u.repath -= dt;
@@ -430,6 +433,8 @@ export function createWantedSystem({ scene, trafficSystem, controllerManager, au
         target = Math.min(s.maxSpeed, Math.sqrt(corner * corner + 2 * s.brake * 0.6 * Math.max(0, d - 6)));
       }
     }
+    // a cruiser coming up on a stopped taxi brakes in time to pull up beside it, not plough into it
+    if (u.kind === 'cop' && stars < 3 && Math.hypot(pv.x, pv.z) < 4) target = Math.min(target, Math.sqrt(2 * s.brake * 0.7 * Math.max(0, dist - 6)));
     // steer (kinematic: the turn rate a car can hold at this speed)
     const want = heading(tx - u.x, tz - u.z);
     let err = wrap(want - u.heading);
@@ -503,7 +508,7 @@ export function createWantedSystem({ scene, trafficSystem, controllerManager, au
       pe.pitchVel = (pe.pitchVel || 0) + (hit.nx * sn + hit.nz * cs) * kick * 0.16;
       pe.rollVel = (pe.rollVel || 0) - (hit.nx * cs - hit.nz * sn) * kick * 0.2;
       pe.heaveVel = (pe.heaveVel || 0) + Math.min(0.7, kick * 0.06);
-      if (pe.dmg) addDent(pe.dmg, hit.x, 0.62, hit.z, pe.position.x, pe.position.z, hd, dentDepth(speed, pm, u.mass) * (u.kind === 'tank' ? 2 : 1), 0.86, 2.2);
+      if (pe.dmg && clock - (u.lastDent ?? -9) > 1.2) u.lastDent = clock, addDent(pe.dmg, hit.x, 0.62, hit.z, pe.position.x, pe.position.z, hd, dentDepth(speed, pm, u.mass) * (u.kind === 'tank' ? 2 : 0.35), 0.86, 2.2);
     }
     u.vx = b.vx; u.vz = b.vz; u.angularVel = b.angularVel;
     settle(u);
@@ -719,14 +724,14 @@ export function createWantedSystem({ scene, trafficSystem, controllerManager, au
       const miss = closest.distanceTo(new THREE.Vector3(px, pe.position.y + 0.7, pz));
       let done = p.life <= 0 || pos.y < gy;
       if (p.kind === 'bullet') {
-        if (miss < 1.4) { hurt(pe, closest.x, closest.z, 0.035); trafficSystem.sparks?.(closest.x, closest.y, closest.z, 0, 1, 8); done = true; }
+        if (miss < 1.4) { hurt(pe, closest.x, closest.z, 0.012); trafficSystem.sparks?.(closest.x, closest.y, closest.z, 0, 1, 8); done = true; }
         else if (pos.y < gy) trafficSystem.sparks?.(pos.x, gy + 0.05, pos.z, 0, 1, 5);
       } else if (miss < 2.5 || pos.y < gy) {
         const bx = miss < 2.5 ? closest.x : pos.x, bz = miss < 2.5 ? closest.z : pos.z;
         boom(bx, Math.max(gy, miss < 2.5 ? closest.y : gy), bz, 1.4);
         const d = Math.hypot(px - bx, pz - bz);
         if (d < 9) {
-          hurt(pe, bx, bz, 0.42 * (1 - d / 9) + 0.08);
+          hurt(pe, bx, bz, 0.16 * (1 - d / 9) + 0.04);
           if (pe.type === 'car') {
             pe.heaveVel = (pe.heaveVel || 0) + 1.2 * (1 - d / 9);
             const k = 10 * (1 - d / 9) / Math.max(d, 1);
@@ -805,6 +810,11 @@ export function createWantedSystem({ scene, trafficSystem, controllerManager, au
     get heat() { return heat; },
     set heat(v) { heat = Math.max(0, Math.min(MAX_HEAT, v)); },
     units,
-    helis
+    helis,
+    // for tests
+    __px: () => controllerManager.getActiveEntity().position.x,
+    __pz: () => controllerManager.getActiveEntity().position.z,
+    __dmg: () => controllerManager.getActiveEntity().dmg?.damage ?? 0,
+    __pe: () => controllerManager.getActiveEntity()
   };
 }
