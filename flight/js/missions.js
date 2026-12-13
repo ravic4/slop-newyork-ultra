@@ -240,7 +240,7 @@ export class MissionRunner {
       player.place(g.lat, g.lon, g.h, c.hdg, c.speed);
       player.vel.copy(c.vel);
       player.gearDown = true;
-      player.controls.throttle = 0.3;
+      player.controls.throttle = 0; // idle on the catapult until launch (L)
       player.hook = false;
     } else {
       player.place(sp.lat, sp.lon, sp.alt, sp.hdg, sp.speed);

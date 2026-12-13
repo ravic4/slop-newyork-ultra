@@ -204,7 +204,7 @@ export class Globe {
         let h = 0;
         if (elev && elev.data) h = sampleElevation(elev.data, (ev.ox + u) * span, (ev.oy + v) * span);
         // the sea is level (the data carries the sea floor, which marks where the water is)
-        water[i] = elev && elev.data ? (h < -3 ? 1 : 0) : 0;
+        water[i] = elev && elev.data ? (h < -12 ? 1 : h < -4 ? (-4 - h) / 8 : 0) : 0;
         h = Math.max(h, 0);
         heights[i] = h;
         toECEF(lat, lon, h, p).sub(n.center);
