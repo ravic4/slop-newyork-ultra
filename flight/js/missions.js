@@ -15,7 +15,9 @@ export const LOCATIONS = [
   { id: 'sf', name: 'San Francisco Bay', lat: 37.72, lon: -122.62, alt: 800, hdg: 65 },
   { id: 'dubai', name: 'Dubai coast', lat: 25.08, lon: 55.05, alt: 700, hdg: 45 },
   { id: 'fjords', name: 'Norwegian fjords', lat: 61.1, lon: 6.6, alt: 1600, hdg: 70 },
-  { id: 'space', name: 'Edge of space (35 km, Pacific)', lat: 28, lon: -150, alt: 35000, hdg: 90 }
+  { id: 'space', name: 'Edge of space (35 km, Pacific)', lat: 28, lon: -150, alt: 35000, hdg: 90 },
+  { id: 'edwards', name: 'Edwards lakebed (Mojave)', lat: 34.8, lon: -118.0, alt: 3000, hdg: 45 },
+  { id: 'kitty', name: 'Kitty Hawk dunes', lat: 36.0, lon: -75.69, alt: 300, hdg: 0 }
 ];
 
 // a cluster of units around (lat, lon): n of `type`, spread `r` m, facing `hdg`
@@ -181,6 +183,19 @@ export const MISSIONS = [
     ]
   },
   {
+    id: 'glide', title: 'Shuttle Glide Home', aircraft: 'shuttle', noThrust: true,
+    brief: 'Coming home from orbit with no engines: 25 km up at Mach 2.5, 110 km out. Bleed off energy with S-turns and land on the Edwards lakebed (gear G, brakes Z). Keep the nose up and the speed above 300 kt until the flare.',
+    setup() {
+      const LAKE = { lat: 34.93, lon: -117.86 };
+      const start = destination(LAKE.lat, LAKE.lon, 225, 110000);
+      return { spawn: { lat: start.lat, lon: start.lon, alt: 25000, hdg: 45, speed: 740 }, waypoints: [{ lat: LAKE.lat, lon: LAKE.lon, label: 'Edwards lakebed' }] };
+    },
+    objectives: [
+      { kind: 'reach', wp: 0, radius: 20000, label: 'Reach the Edwards area' },
+      { kind: 'land', wp: 0, radius: 9000, label: 'Land on the lakebed and stop' }
+    ]
+  },
+  {
     id: 'shuttle', title: 'Heavy Shuttle: New York to Boston', aircraft: 'atlas',
     brief: 'Climbing out of JFK in the Atlas Heavy. Climb through 3,000 m, then fly to Boston Logan and land (gear G, flaps K, brakes Z). Time warp with T.',
     setup() {
@@ -217,7 +232,7 @@ export class MissionRunner {
     let setup = {};
     if (def.free) {
       const loc = opts.location || LOCATIONS[0];
-      setup = { spawn: { lat: loc.lat, lon: loc.lon, alt: loc.alt, hdg: loc.hdg, speed: player.id === 'atlas' ? 140 : player.id === 'halcyon' && loc.alt > 20000 ? 1200 : 220 } };
+      setup = { spawn: { lat: loc.lat, lon: loc.lon, alt: loc.alt, hdg: loc.hdg, speed: { atlas: 140, x57: 65, shuttle: 160 }[player.id] ?? (player.id === 'halcyon' && loc.alt > 20000 ? 1200 : 220) } };
       if (opts.carrierStart) {
         const c = w.spawnGround('carrier', 'blue', loc.lat, loc.lon, loc.hdg, { tag: 'carrier' });
         setup = { spawn: { deck: onCatapult(w, c) }, carrier: c };
@@ -232,6 +247,7 @@ export class MissionRunner {
 
   spawnPlayer(player) {
     const sp = this.setup.spawn;
+    player.noThrust = !!this.mission.noThrust;
     if (sp.deck) {
       const c = sp.deck.carrier;
       this.world.placeGround(c, 0);

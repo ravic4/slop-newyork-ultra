@@ -13,6 +13,25 @@ const RHO0 = 1.225;
 
 // Original aircraft. Masses are typical mission weights; areas and thrusts are of their real-world classes.
 export const AIRCRAFT = {
+  shuttle: {
+    name: 'Space Shuttle', role: 'Orbiter (NASA model): glides like a brick, or light the engines for fun', model: 'spaceShuttle',
+    // 100 t landing weight, 250 m2 double-delta; a subsonic lift-to-drag ratio near 4.5
+    mass: 100000, S: 250, CL0: 0.02, CLa: 2.6, alphaStall: 0.38, CD0: 0.065, k: 0.19,
+    // the three main engines throttled for flying around (the real ones give 5.4 MN together)
+    thrustMil: 900000, thrustAB: 1800000, mach: () => 1, designMach: 6, rocket: true,
+    rates: { pitch: 0.3, roll: 1.1, yaw: 0.14 }, gMax: 3, gMin: -1, qRef: 12000, superDrag: 3.2, tailStrike: 0.26,
+    gearHeight: 8.9, crashSink: 3.5, cockpit: [0, -2.0, -13.6], camDist: 80, weapons: { gun: 0, missiles: 0, bombs: 0, flares: 0 },
+    bodyRadius: 18
+  },
+  x57: {
+    name: 'X-57 Maxwell', role: 'NASA all-electric research plane (NASA model)', model: 'x57',
+    // 1,360 kg, 6.2 m2 high-aspect wing; two 60 kW cruise motors: propeller thrust that fades with speed
+    mass: 1360, S: 6.2, CL0: 0.3, CLa: 5.6, alphaStall: 0.25, CD0: 0.032, k: 0.045,
+    thrustMil: 3600, thrustAB: 3600, mach: (M) => Math.max(0.05, 1 - 2.6 * M), designMach: 0.3,
+    rates: { pitch: 0.7, roll: 1.6, yaw: 0.45 }, gMax: 3.8, gMin: -1.5, qRef: 3000, flaps: true, highLift: 1.6,
+    gearHeight: 1.85, crashSink: 3, cockpit: [0, 0.0, -1.8], camDist: 16, weapons: { gun: 0, missiles: 0, bombs: 0, flares: 0 },
+    bodyRadius: 5
+  },
   kestrel: {
     name: 'Kestrel', role: 'Stealth multirole fighter', model: 'kestrel',
     mass: 22000, S: 42.7, CL0: 0.05, CLa: 3.8, alphaStall: 0.44, CD0: 0.021, k: 0.11,
@@ -158,8 +177,12 @@ export class Aircraft {
       let CD0 = s.CD0;
       if (this.gearDown) CD0 += 0.012;
       if (this.flaps && s.flaps) { CL += 0.55; CD0 += 0.03; }
+      // blown lift: the X-57's high-lift propellers wash the wing when the flaps are down
+      if (this.flaps && s.highLift) CL += s.highLift * c.throttle;
       if (this.controls.brakes && !this.onGround) CD0 += 0.025; // speed brakes
-      const CD = CD0 * waveDrag(M, s.designMach) + s.k * CL * CL + Math.abs(Math.sin(beta)) * 0.3;
+      // supersonic blunt bodies (the orbiter) pay far more wave drag than a fighter
+      const sup = s.superDrag ? 1 + (s.superDrag - 1) * Math.min(1, Math.max(0, (M - 0.9) / 0.4)) : 1;
+      const CD = CD0 * waveDrag(M, s.designMach) * sup + s.k * CL * CL + Math.abs(Math.sin(beta)) * 0.3;
       L = q * s.S * CL;
       const vdir = _v.copy(this.vel).divideScalar(V);
       // lift is square to the airflow, in the plane of the wings' normal
@@ -174,10 +197,10 @@ export class Aircraft {
     // Thrust: military power to full throttle at 90%, afterburner above
     const thr = c.throttle;
     const T0 = thr <= 0.9 ? s.thrustMil * (thr / 0.9) : s.thrustMil + (s.thrustAB - s.thrustMil) * ((thr - 0.9) / 0.1);
-    const T = T0 * Math.pow(air.rho / RHO0, 0.7) * s.mach(M);
+    const T = this.noThrust ? 0 : T0 * (s.rocket ? 1 : Math.pow(air.rho / RHO0, 0.7)) * s.mach(M);
     F.addScaledVector(fwd, T);
     this.thrustN = T;
-    this.afterburner = thr > 0.9 && s.thrustAB > s.thrustMil;
+    this.afterburner = !this.noThrust && (s.rocket ? thr > 0.05 : thr > 0.9 && s.thrustAB > s.thrustMil);
 
     // Catapult: a steam stroke to 75 m/s over the deck
     if (this.cat) {
@@ -199,7 +222,7 @@ export class Aircraft {
     if (pitchCmd > 0 && nz > s.gMax) pitchCmd = Math.min(pitchCmd, -0.15 * (nz - s.gMax));
     const aMax = s.alphaStall * 0.95;
     // (angle of attack only means something with real airflow over the wing)
-    if (V > 20 && !this.onGround) {
+    if (V > 20) {
       if (pitchCmd > 0 && alpha > aMax * 0.85) pitchCmd *= Math.max(0, (aMax - alpha) / (aMax * 0.15));
       if (alpha > aMax) pitchCmd = Math.min(pitchCmd, -(alpha - aMax) * 3);
     }
@@ -281,6 +304,9 @@ export class Aircraft {
       this.omega.z += bankNow * 6 * dt;
       const pitchNow = ax2.fwd.dot(up2);
       if (pitchNow < 0) this.omega.x += -pitchNow * 8 * dt + 0.02;
+      // the tail strikes the runway past ~12 degrees of rotation
+      const tailStrike = s.tailStrike ?? 0.21;
+      if (pitchNow > tailStrike) this.omega.x = Math.min(this.omega.x, -(pitchNow - tailStrike) * 6);
       // nosewheel steering at taxi speeds
       if (rollSpeed < 40) this.omega.y = -c.yaw * 0.5 + (-c.roll * 0.3);
       this.onGround = true;

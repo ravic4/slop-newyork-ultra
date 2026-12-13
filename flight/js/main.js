@@ -51,7 +51,7 @@ const world = new World(scene, globe, fx, audio);
 const runner = new MissionRunner(world);
 const hud = new HUD(document.getElementById('hud'));
 const manhattan = new Manhattan(scene, globe);
-document.getElementById('credits').textContent = `Imagery: ${IMAGERY.credit}. Elevation: ${ELEVATION.credit}. Buildings: NYC Open Data. Original game: Slop New York by Mr.doob.`;
+document.getElementById('credits').textContent = `Imagery: ${IMAGERY.credit}. Elevation: ${ELEVATION.credit}. Buildings: NYC Open Data. Space Shuttle and X-57 models: NASA 3D Resources (NASA does not endorse this game). Original game: Slop New York by Mr.doob.`;
 
 // --- State
 let player = null;

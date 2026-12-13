@@ -5,6 +5,8 @@
 
 import * as THREE from 'three';
 import { loft, wing, mergeAll, mirrorX, revolve, skin, glass, navLight } from './aerogeo.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
 
 const M4 = new THREE.Matrix4();
 
@@ -558,3 +560,107 @@ export function animateAircraft(model, { pitch = 0, roll = 0, yaw = 0, throttle 
     p.scale.z = 0.9 + Math.random() * 0.2;
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Real aircraft from public-domain NASA models (NASA 3D Resources, github.com/nasa/NASA-3D-Resources), baked into
+// this frame and simplified offline (flight/models). NASA markings are not used; NASA does not endorse this game.
+
+
+const gltfCache = new Map();
+function loadModel(url) {
+  if (!gltfCache.has(url)) gltfCache.set(url, new GLTFLoader().loadAsync(url));
+  return gltfCache.get(url);
+}
+
+// A group that fills itself with the model when it arrives; `dress(group, scene)` adds materials and parts
+function fromFile(url, dress) {
+  const g = base();
+  loadModel(url).then((gltf) => {
+    const scene = gltf.scene.clone(true);
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = false;
+    });
+    g.add(scene);
+    dress(g, scene);
+  }).catch((err) => console.error('[aircraft] could not load', url, err));
+  return g;
+}
+
+// Thermal protection: black tiles under the belly and round the leading edges, white blankets on top
+function orbiterMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: 0xf3f2ee, roughness: 0.78, metalness: 0.02 });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjN;\nvarying vec3 vObjP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjN = normal;\nvObjP = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjN;\nvarying vec3 vObjP;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float belly = smoothstep(-0.02, -0.3, normalize(vObjN).y);
+        float noseCap = smoothstep(-15.5, -17.5, vObjP.z);
+        float tiles = max(belly, noseCap * 0.85);
+        // a faint tile grid on the black areas
+        vec2 tg = abs(fract(vObjP.xz / 0.16) - 0.5);
+        float grid = 1.0 - smoothstep(0.42, 0.5, max(tg.x, tg.y)) * 0.25;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.035, 0.04) * grid, tiles);`);
+  };
+  m.customProgramCacheKey = () => 'orbiter-tps';
+  return m;
+}
+
+function plume(group, x, y, z, r) {
+  const p = new THREE.Group();
+  p.position.set(x, y, z);
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xffd8a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  p.add(new THREE.Mesh(new THREE.ConeGeometry(r, r * 11, 20, 1, true).rotateX(-Math.PI / 2).translate(0, 0, r * 5.5), coreMat));
+  const diamonds = [];
+  for (let k = 1; k <= 4; k++) {
+    const dm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    const d = new THREE.Mesh(new THREE.SphereGeometry(r * 0.38, 12, 8), dm);
+    d.scale.set(1, 1, 1.7);
+    d.position.z = r * 2 * k;
+    p.add(d);
+    diamonds.push(dm);
+  }
+  p.userData = { core: coreMat, diamonds };
+  p.traverse((o) => { o.frustumCulled = false; });
+  group.add(p);
+  group.userData.plumes.push(p);
+}
+
+// The Space Shuttle orbiter: 37.2 m long, 23.8 m span (NASA 3D Resources, "Space Shuttle (C)")
+export function spaceShuttle() {
+  return fromFile('./models/nasa-space-shuttle.glb', (g, scene) => {
+    const tps = orbiterMaterial();
+    scene.traverse((o) => { if (o.isMesh) o.material = tps; });
+    // the three main engines and the two orbital manoeuvring engines
+    for (const [x, y] of [[0, 0.6], [-1.35, -1.6], [1.35, -1.6]]) plume(g, x, y, 18.9, 1.1);
+    for (const x of [-2.6, 2.6]) plume(g, x, 2.4, 18.4, 0.35);
+    const gearGroup = new THREE.Group();
+    gearGroup.position.y = -6.9; // the belly (measured on the model)
+    g.add(gearGroup);
+    gear(gearGroup, [[0, -11.5, 0.45], [-3.4, 3.2, 0.62, false], [3.4, 3.2, 0.62, false]], 2.0);
+    g.userData.gear = gearGroup.userData.gear;
+    lights(g, { left: [-12, -3.6, 9], right: [12, -3.6, 9] });
+  });
+}
+
+// NASA's X-57 Maxwell: an all-electric research plane, 9.6 m span, 12 high-lift and 2 cruise propellers
+export function x57() {
+  return fromFile('./models/nasa-x57.glb', (g, scene) => {
+    const white = new THREE.MeshPhysicalMaterial({ color: 0xf4f6f8, roughness: 0.32, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.2 });
+    scene.traverse((o) => { if (o.isMesh) o.material = white; });
+    const gearGroup = new THREE.Group();
+    gearGroup.position.y = -1.15; // the belly (measured on the model)
+    g.add(gearGroup);
+    gear(gearGroup, [[0, -2.4, 0.2], [-1.0, 0.4, 0.26], [1.0, 0.4, 0.26]], 0.7);
+    g.userData.gear = gearGroup.userData.gear;
+    lights(g, { left: [-4.85, 0.1, 0.4], right: [4.85, 0.1, 0.4], tail: [0, 1.2, 3.6], strobes: [[0, 1.3, 3.4]] });
+  });
+}
+
+Object.assign(AIRCRAFT_MODELS, { spaceShuttle, x57 });
