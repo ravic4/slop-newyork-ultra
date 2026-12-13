@@ -436,7 +436,7 @@ export class World {
           const muzzle = this.muzzle(u);
           const dir = aim.sub(muzzle).normalize();
           dir.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.02 + d / 200000)).normalize();
-          this.shots.push({ pos: muzzle, vel: dir.multiplyScalar(1000), life: d / 1000 + 0.6, side: u.side, dmg: 6, kind: 'flak', shooter: u, flak: true, aim: tgt });
+          this.shots.push({ pos: muzzle, vel: dir.multiplyScalar(1000), life: d / 1000 + (Math.random() - 0.5) * 0.12, side: u.side, dmg: 6, kind: 'flak', shooter: u, flak: true, aim: tgt }); // time-fused to burst at the target's range
           if (Math.random() < 0.5) this.fx.add(muzzle, dir.clone().multiplyScalar(1000), { kind: 'glow', rgb: [1, 0.6, 0.3], alpha: 0.9, s0: 1.3, s1: 1.3, life: d / 1000, drag: 0 });
         }
       }
