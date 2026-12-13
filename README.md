@@ -13,6 +13,15 @@ A hyper-realistic graphics fork of [Slop New York](https://github.com/mrdoob/slo
 
 It needs a fast GPU and a WebGPU browser (recent Chrome, Edge or Safari).
 
+## Slop Flight & War (`/flight/`)
+
+A whole-Earth flight and combat simulator in the same repo:
+
+- **The planet:** a streamed quadtree globe with real elevation (Terrain Tiles on AWS) and cloudless satellite imagery (EOX Sentinel-2 cloudless, CC BY-NC-SA 4.0), an atmosphere that fades to space, and Manhattan's real buildings from this repo's data.
+- **Flight physics:** lift and drag from angle of attack, stall, transonic drag rise, thrust lapse with altitude and ram/scramjet gains, the standard atmosphere, gravity weakening with height, fly-by-wire G and AoA protection with flight-path hold, carrier catapults and arrestor wires.
+- **Aircraft (original designs):** Kestrel stealth fighter, Nightglass Mach 3.3 spy plane, Halcyon Mach 6 strike jet, Umbra flying-wing bomber, Atlas Heavy airliner.
+- **War:** AI fighters, homing missiles and flares, guns, guided bombs, tanks, howitzers, AA guns, SAM sites, a carrier group, and eight missions.
+
 ---
 
 # Slop New York

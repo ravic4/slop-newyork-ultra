@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slop Flight &amp; War</title>
+  <link rel="icon" href="data:," />
+  <meta name="description" content="A whole-Earth flight and combat simulator in the browser: streamed satellite imagery and terrain, real flight physics, original jets from stealth fighters to a Mach 6 strike plane, carrier landings, dogfights and tank battles." />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    :root { color-scheme: dark; --ink: #eef3f6; --muted: #9fb0bd; --panel: rgba(8, 14, 20, 0.82); --accent: #ffb020; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--ink); font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+    #view, #hud { position: fixed; inset: 0; }
+    #hud { pointer-events: none; }
+    #status { position: fixed; left: 12px; bottom: 8px; font: 12px ui-monospace, Menlo, monospace; color: var(--muted); text-shadow: 0 1px 2px #000; pointer-events: none; }
+    #credits { position: fixed; right: 12px; bottom: 8px; max-width: 60vw; text-align: right; font-size: 10px; color: rgba(255,255,255,0.45); pointer-events: none; }
+    #topbar { position: fixed; left: 12px; top: 10px; display: flex; gap: 8px; align-items: center; z-index: 3; }
+    #topbar a, #topbar button { font: 600 13px system-ui, sans-serif; color: var(--ink); background: var(--panel); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 7px 11px; text-decoration: none; cursor: pointer; min-height: 34px; }
+    #menu { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.65)); z-index: 2; padding: 20px; overflow-y: auto; }
+    #menu.hidden { display: none; }
+    .card { width: min(1100px, 100%); background: var(--panel); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 26px; backdrop-filter: blur(8px); }
+    h1 { margin: 0 0 4px; font-size: 40px; line-height: 1.05; letter-spacing: -0.5px; }
+    h1 span { color: var(--accent); }
+    .lede { margin: 0 0 18px; color: var(--muted); max-width: 70ch; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 22px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+    #missions { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+    .mission { text-align: left; background: rgba(255,255,255,0.06); color: var(--ink); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px 14px; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 4px; min-height: 44px; }
+    .mission:hover, .mission:focus-visible { background: rgba(255,176,32,0.14); border-color: var(--accent); outline: none; }
+    .mission strong { font-size: 16px; }
+    .mission span { color: var(--muted); font-size: 13px; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+    select, input[type=range] { width: 100%; font: inherit; font-size: 16px; color: var(--ink); background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 8px; }
+    .check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; margin-top: 12px; }
+    h2 { font-size: 15px; margin: 18px 0 6px; color: var(--accent); }
+    .keys { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; font-size: 13px; }
+    .keys kbd { font: 600 12px ui-monospace, Menlo, monospace; background: rgba(255,255,255,0.12); border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 14px; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  </style>
+</head>
+<body>
+  <div id="view"></div>
+  <canvas id="hud"></canvas>
+  <div id="topbar">
+    <a href="../">Back to the city</a>
+    <button id="menuBtn" type="button">Missions (M)</button>
+  </div>
+  <div id="menu">
+    <div class="card">
+      <h1>Slop Flight <span>&amp;</span> War</h1>
+      <p class="lede">The whole Earth from satellite imagery and real terrain, real flight physics, and original jets from a stealth fighter to a Mach 6 strike plane. Dogfight over the Atlantic, trap on a carrier, bomb a desert column, or just go sightseeing.</p>
+      <div class="grid">
+        <div>
+          <div id="missions"></div>
+        </div>
+        <div>
+          <label for="ac">Free flight: aircraft</label>
+          <select id="ac"></select>
+          <label for="loc">Free flight: location</label>
+          <select id="loc"></select>
+          <label class="check"><input type="checkbox" id="deck" /> Start on a carrier's catapult</label>
+          <label for="utc">Time of day (UTC hour)</label>
+          <input type="range" id="utc" min="0" max="23" value="15" />
+          <h2>Controls</h2>
+          <div class="keys">
+            <kbd>W / S</kbd><span>Nose down / up (like a stick)</span>
+            <kbd>A / D</kbd><span>Roll left / right</span>
+            <kbd>Q / E</kbd><span>Rudder</span>
+            <kbd>Shift / Ctrl</kbd><span>Throttle up / down (above 90% is afterburner)</span>
+            <kbd>Space</kbd><span>Gun</span>
+            <kbd>R</kbd><span>Next target</span>
+            <kbd>F</kbd><span>Missile (needs a lock)</span>
+            <kbd>B</kbd><span>Bomb (guided onto a ground target)</span>
+            <kbd>X</kbd><span>Flares</span>
+            <kbd>G · K · H · Z</kbd><span>Gear · flaps · hook · brakes</span>
+            <kbd>L</kbd><span>Catapult launch</span>
+            <kbd>C</kbd><span>Camera: chase, cockpit, orbit (drag to look, wheel to zoom)</span>
+            <kbd>T · N · P</kbd><span>Time warp · next hour · pause</span>
+          </div>
+          <p class="note">A gamepad works too. Needs a recent browser with WebGL 2. Map tiles stream as you fly, so the first seconds over a new place are blurrier.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="status"></div>
+  <div id="credits"></div>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
