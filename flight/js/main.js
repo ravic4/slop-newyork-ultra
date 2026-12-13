@@ -8,7 +8,7 @@ import { Sky } from './sky.js';
 import { Effects } from './effects.js';
 import { World } from './world.js';
 import { Aircraft, AIRCRAFT } from './flight.js';
-import { AIRCRAFT_MODELS } from './models.js';
+import { AIRCRAFT_MODELS, animateAircraft } from './aircraft3d.js';
 import { HUD } from './hud.js';
 import { Audio } from './audio.js';
 import { MISSIONS, LOCATIONS, MissionRunner } from './missions.js';
@@ -27,6 +27,22 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.3, 4e7);
 scene.add(camera);
 
+// A sky-and-ground environment for reflections on paint, metal and glass
+{
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0, '#2f63b0'); grd.addColorStop(0.45, '#b9d2ec'); grd.addColorStop(0.5, '#e8eef2');
+  grd.addColorStop(0.53, '#6f6a5e'); grd.addColorStop(1, '#2e3a2a');
+  g.fillStyle = grd; g.fillRect(0, 0, 512, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromEquirectangular(tex).texture;
+  scene.environmentIntensity = 0.7;
+}
 const globe = new Globe(scene, renderer);
 const sky = new Sky(scene);
 const fx = new Effects(scene);
@@ -388,12 +404,8 @@ function frame(now) {
     model.quaternion.copy(player.quat);
     model.visible = model.visible && !player.crashed;
     if (model.userData.gear) model.userData.gear.visible = player.gearDown;
-    for (const f of model.userData.flames || []) {
-      const t = player.controls.throttle;
-      f.material.opacity = player.afterburner ? 0.75 + Math.random() * 0.2 : t > 0.6 ? (t - 0.6) * 0.5 : 0;
-      f.scale.set(1, 1, player.afterburner ? 0.9 + Math.random() * 0.3 : 0.4);
-      f.material.color.setHSL(player.info.alt > 15000 ? 0.62 : 0.07, 1, 0.6);
-    }
+    const c = player.controls;
+    animateAircraft(model, { pitch: c.pitch, roll: c.roll, yaw: c.yaw, throttle: c.throttle, afterburner: player.afterburner && !player.crashed, flaps: player.flaps, alt: player.info.alt }, now / 1000);
   } else {
     // menu backdrop: a slow orbit of the Earth
     const t = now * 0.00002;
@@ -406,9 +418,11 @@ function frame(now) {
   globe.update(camECEF, camera.fov * Math.PI / 180);
   sky.update(camECEF, camera);
   world.place(camECEF);
+  for (const u of world.units) if (u.air && u.alive) animateAircraft(u.obj, { throttle: 0.8, roll: u.rollCmd || 0 }, now / 1000);
   fx.update(paused ? 0 : dt, camECEF, camera);
   const night = 1 - THREE.MathUtils.smoothstep(sky.sunDir.dot(camECEF.clone().normalize()), -0.12, 0.08);
   manhattan.update(camECEF, night, dt);
+  scene.environmentIntensity = 0.15 + 0.55 * (1 - night);
 
   renderer.render(scene, camera);
 

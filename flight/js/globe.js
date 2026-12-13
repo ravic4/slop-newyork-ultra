@@ -260,6 +260,7 @@ export class Globe {
     geo.setIndex(index);
     geo.computeBoundingSphere();
     const mat = new THREE.MeshStandardMaterial({ map: texture || fallbackTexture(heights, S), roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+    mat.envMapIntensity = 0.3; // the ground takes little from the sky reflection
     mat.onBeforeCompile = waterShader;
     mat.customProgramCacheKey = () => 'globe-water';
     const mesh = new THREE.Mesh(geo, mat);

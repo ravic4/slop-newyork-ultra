@@ -418,4 +418,4 @@ export function destroyer() {
   return g;
 }
 
-export const AIRCRAFT_MODELS = { kestrel, nightglass, halcyon, umbra, atlasHeavy, redViper };
+// (The aircraft now live in aircraft3d.js; these older primitive versions are kept only for reference.)

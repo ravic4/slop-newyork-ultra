@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { R, G0, toECEF, fromECEF, enuFrame, enuQuaternion, destination, bearing, distance, atmosphere } from './geo.js';
 import * as M from './models.js';
+import { kestrel as kestrel3d, redViper as redViper3d } from './aircraft3d.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 let nextId = 1;
@@ -46,7 +47,8 @@ export class World {
 
   // --- Spawning ------------------------------------------------------------------------------------------------
   spawnFighter(side, lat, lon, alt, hdg, opts = {}) {
-    const obj = this.addObj(side === 'red' ? M.redViper() : M.kestrel(0x5a6a7a));
+    const obj = this.addObj(side === 'red' ? redViper3d() : kestrel3d(0x5a6a7a));
+    if (obj.userData.gear) obj.userData.gear.visible = false;
     const u = {
       id: nextId++, kind: 'fighter', side, air: true, obj, hp: 100, radius: 9, alive: true, tag: opts.tag || 'fighters',
       pos: toECEF(lat, lon, alt), vel: new THREE.Vector3(), up: new THREE.Vector3(),
