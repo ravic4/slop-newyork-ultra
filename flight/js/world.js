@@ -435,7 +435,7 @@ export class World {
           u.cool = u.reload;
           const muzzle = this.muzzle(u);
           const dir = aim.sub(muzzle).normalize();
-          dir.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.02 + d / 200000)).normalize();
+          dir.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.006 + d / 1200000)).normalize();
           this.shots.push({ pos: muzzle, vel: dir.multiplyScalar(1000), life: d / 1000 + (Math.random() - 0.5) * 0.12, side: u.side, dmg: 6, kind: 'flak', shooter: u, flak: true, aim: tgt }); // time-fused to burst at the target's range
           if (Math.random() < 0.5) this.fx.add(muzzle, dir.clone().multiplyScalar(1000), { kind: 'glow', rgb: [1, 0.6, 0.3], alpha: 0.9, s0: 1.3, s1: 1.3, life: d / 1000, drag: 0 });
         }
@@ -514,6 +514,14 @@ export class World {
       else s.vel.multiplyScalar(1 - 0.05 * dt);
       s.pos.addScaledVector(s.vel, dt);
       let hit = false;
+      // flak: a proximity fuse bursts it as it passes its target
+      if (s.flak && s.aim && (s.aim.alive !== false) && !s.aim.crashed && segmentHits(from, s.pos, s.aim.pos, 25)) {
+        this.fx.add(s.pos, null, { kind: 'glow', rgb: [1, 0.7, 0.3], alpha: 1, s0: 4, s1: 6, life: 0.12 });
+        this.fx.add(s.pos, null, { kind: 'smoke', rgb: [0.12, 0.12, 0.12], alpha: 0.8, s0: 5, s1: 14, life: 3 });
+        if (s.aim === player) this.emit('playerHit', { dmg: 5, cause: s.shooter });
+        else if (s.aim.hp !== undefined) this.damage(s.aim, 8, s.shooter);
+        continue;
+      }
       // against units
       for (const u of this.units) {
         if (!u.alive || u.side === s.side) continue;
