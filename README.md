@@ -2,7 +2,8 @@
 
 A hyper-realistic graphics fork of [Slop New York](https://github.com/mrdoob/slop-newyork) by [Mr.doob](https://mrdoob.com). All of the city, gameplay and engine work is his; this fork only turns the rendering up:
 
-- Native-resolution rendering (up to 1.5x on high-density screens) instead of 75% upscaled
+- Native-resolution rendering instead of 75% upscaled, with a frame-rate governor that lowers it when needed
+- Crash damage: dents, crumpled panels, scraped paint, dead lamps, engine smoke and wrecks (R repairs the taxi)
 - 4096 px sun-shadow cascades reaching 320 m, with soft PCF penumbrae
 - Longer, sharper screen-space reflections on more surfaces
 - Full-resolution ambient occlusion with a wider radius and more samples

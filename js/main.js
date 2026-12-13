@@ -90,8 +90,9 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
-  // ULTRA: render above 1:1 on high-density screens (capped at 1.5x to keep the frame rate playable)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  // ULTRA: native 1:1 resolution (the frame-rate governor in the animation loop lowers it when the GPU can't keep up).
+  // Above 1:1, 4x MSAA into four float render targets runs out of GPU memory on a Retina laptop.
+  renderer.setPixelRatio(1.0);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
@@ -107,6 +108,15 @@ async function initApp() {
   };
 
   await renderer.init();
+  // ULTRA: if the GPU drops the device (out of memory), say so instead of freezing on the last frame
+  renderer.backend.device?.lost?.then((info) => {
+    if (info.reason === 'destroyed') return;
+    console.error('[ultra] GPU device lost:', info.message);
+    const note = document.createElement('div');
+    note.textContent = 'The graphics card ran out of resources. Reload the page to restart.';
+    note.style.cssText = 'position:fixed;inset:auto 0 50% 0;text-align:center;font:600 18px system-ui;color:#fff;text-shadow:0 1px 4px #000;z-index:99';
+    document.body.appendChild(note);
+  });
   // WebGPU only: on the WebGL2 fallback the city runs at a fraction of the frame rate and its people, whose poses are
   // read from a storage buffer, are not drawn
   if (!renderer.backend.isWebGPUBackend) {
@@ -750,7 +760,7 @@ async function initApp() {
   if (elFps) elFps.textContent = '60';
 
   // ULTRA: frame-rate governor state (see the animation loop)
-  const GOV_MAX = Math.min(window.devicePixelRatio || 1, 1.5);
+  const GOV_MAX = 1.0;
   const GOV_MIN = 0.55;
   let govRatio = GOV_MAX, govFrames = 0, govTime = 0;
 
@@ -844,7 +854,7 @@ async function initApp() {
         govFrames = 0;
         govTime = 0;
         let next = govRatio;
-        if (fps < 45) next = Math.max(GOV_MIN, govRatio * (fps < 30 ? 0.8 : 0.9));
+        if (fps < 45) next = Math.max(GOV_MIN, govRatio * (fps < 20 ? 0.7 : fps < 30 ? 0.8 : 0.9));
         else if (fps > 57) next = Math.min(GOV_MAX, govRatio * 1.08);
         if (Math.abs(next - govRatio) > 0.02) {
           govRatio = next;
