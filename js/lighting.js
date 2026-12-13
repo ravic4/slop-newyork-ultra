@@ -62,9 +62,9 @@ const TIME_PRESETS = {
     skyTop: 0x2c568c,
     skyHorizon: 0xebd1b5,
     fogColor: 0xdcc5ae,
-    fogDensity: 0.00024,
+    fogDensity: 0.000324, // ULTRA x1.35
     interiorGlow: 0.48,
-    roadWetness: 0.28,
+    roadWetness: 0.40, // ULTRA +0.12
     envIntensity: 0.54,
     canyonBounce: 0.52,
     mieCoefficient: 0.03, // the evening haze
@@ -86,9 +86,9 @@ const TIME_PRESETS = {
     skyTop: 0x225ea8,
     skyHorizon: 0xc8dff5,
     fogColor: 0xc6dcf2,
-    fogDensity: 0.00018,
+    fogDensity: 0.000243, // ULTRA x1.35
     interiorGlow: 0.24,
-    roadWetness: 0.08,
+    roadWetness: 0.20, // ULTRA +0.12
     envIntensity: 0.58,
     canyonBounce: 0.58,
     mieCoefficient: 0.02, // the clearest air of the day
@@ -111,9 +111,9 @@ const TIME_PRESETS = {
     skyTop: 0x102248,
     skyHorizon: 0xb86b6c,
     fogColor: 0x353c58,
-    fogDensity: 0.00032,
+    fogDensity: 0.000432, // ULTRA x1.35
     interiorGlow: 1.25,
-    roadWetness: 0.55,
+    roadWetness: 0.67, // ULTRA +0.12
     envIntensity: 0.5,
     canyonBounce: 0.32,
     mieCoefficient: 0.02, // a narrower glow over the set sun
@@ -136,9 +136,9 @@ const TIME_PRESETS = {
     skyTop: 0x10131a,
     skyHorizon: 0x3a3029,
     fogColor: 0x1a1816,
-    fogDensity: 0.0002, // the city's lights carry for kilometres
+    fogDensity: 0.000270, // ULTRA x1.35 // the city's lights carry for kilometres
     interiorGlow: 1.55,
-    roadWetness: 0.62,
+    roadWetness: 0.74, // ULTRA +0.12
     envIntensity: 0.30,
     canyonBounce: 0.18,
     mieCoefficient: 0.025,
@@ -269,10 +269,11 @@ class LightingSystem {
     this.sunLight.position.copy(TIME_PRESETS.golden.sunDir);
     this.sunLight.castShadow = true;
     // Two cascades share a 4096x2048 atlas (2048px tiles), cutting shadow-map texel fill by 56% vs 3072px tiles.
-    const tile = 2048;
+    const tile = 4096; // ULTRA: 4096 px cascades (8192x4096 atlas)
     this.sunLight.shadow.mapSize.set(tile, tile);
     this.sunLight.shadow.camera.near = 0.5;
-    this.sunLight.shadow.camera.far = 220;
+    this.sunLight.shadow.camera.far = 320; // ULTRA
+    this.sunLight.shadow.radius = 2.2; // ULTRA: soft PCF penumbrae
     // Suppress shadow acne along the surface normal in world units
     // so short casters like cars, curbs, tree trunks, and pedestrians keep crisp contact shadows
     this.sunLight.shadow.normalBias = 0.05;
@@ -439,7 +440,7 @@ class LightingSystem {
     // logarithmic split (the near cascade ends at ~far / 4). Keep far at 300 m at street level so the near cascade
     // stays sharp, and expand it with altitude (helicopter / observatory) so shadows reach all the way down to street level.
     const altitude = focusPos && Number.isFinite(focusPos.y) ? Math.max(0, focusPos.y) : 0;
-    this.sunLight.shadow.camera.far = Math.max(220, Math.min(600, 200 + altitude * 1.5));
+    this.sunLight.shadow.camera.far = Math.max(320, Math.min(900, 300 + altitude * 2.0)); // ULTRA: shadows reach further
   }
 }
 

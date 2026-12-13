@@ -1,3 +1,19 @@
+# Slop New York Ultra
+
+A hyper-realistic graphics fork of [Slop New York](https://github.com/mrdoob/slop-newyork) by [Mr.doob](https://mrdoob.com). All of the city, gameplay and engine work is his; this fork only turns the rendering up:
+
+- Native-resolution rendering (up to 1.5x on high-density screens) instead of 75% upscaled
+- 4096 px sun-shadow cascades reaching 320 m, with soft PCF penumbrae
+- Longer, sharper screen-space reflections on more surfaces
+- Full-resolution ambient occlusion with a wider radius and more samples
+- Denser aerial haze and wetter streets in every time of day
+- Props kept visible further away
+- Lens chromatic aberration, warm film halation in the bloom, stronger vignette and animated film grain
+
+It needs a fast GPU and a WebGPU browser (recent Chrome, Edge or Safari).
+
+---
+
 # Slop New York
 
 A New York City simulation built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore Manhattan on foot, by car, by bicycle, or by helicopter.

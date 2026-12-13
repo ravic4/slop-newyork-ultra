@@ -89,7 +89,8 @@ async function initApp() {
     powerPreference: 'high-performance',
     reversedDepthBuffer: true
   });
-  renderer.setPixelRatio(1.0);
+  // ULTRA: render above 1:1 on high-density screens (capped at 1.5x to keep the frame rate playable)
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
@@ -242,8 +243,8 @@ async function initApp() {
   // discarding them spares the GPU writing 4 x 4 samples per pixel to memory every frame (transient, memoryless
   // attachments where the browser supports them). The multisampled depth stays stored: SSR reads it.
   scenePass.renderTarget.storeMultisampledColorBuffer = false;
-  const ssrFade = smoothstep(360.0, 180.0, positionView.z.negate());
-  const maxSSRRoughness = 0.75;
+  const ssrFade = smoothstep(650.0, 320.0, positionView.z.negate()); // ULTRA: reflections reach further
+  const maxSSRRoughness = 0.85; // ULTRA: glossier surfaces reflect too
   const sceneMRT = mrt({
     output: output,
     normal: normalView,
@@ -263,7 +264,7 @@ async function initApp() {
   scenePass.getTexture('specular').type = THREE.UnsignedByteType;
   // The scene renders at 3/4 of the resolution (with MSAA) and FidelityFX Super Resolution 1 reconstructs the full
   // resolution, which cuts the GPU frame time by about a third.
-  const RENDER_SCALE = 0.75;
+  const RENDER_SCALE = 1.0; // ULTRA: native resolution (FSR 1 now only sharpens)
   scenePass.setResolutionScale(RENDER_SCALE);
 
   const scenePassColor = scenePass.getTextureNode('output');
@@ -279,13 +280,13 @@ async function initApp() {
   });
   // Reflections at the scene's own resolution, which keeps them sharp (about 3 ms more than half of it on an M1)
   ssrPass.resolutionScale = RENDER_SCALE;
-  ssrPass.blurQuality = 1;
-  ssrPass.maxDistance.value = 42;
+  ssrPass.blurQuality = 2; // ULTRA
+  ssrPass.maxDistance.value = 95; // ULTRA: whole facades in puddles and car paint
   ssrPass.thickness.value = 0.85;
   // Fewer coarse steps, then refine detected hits to keep reflection edges precise.
-  ssrPass.quality.value = 0.25;
+  ssrPass.quality.value = 0.6; // ULTRA: more ray-march steps
   ssrPass.binaryRefine = true;
-  ssrPass.intensity.value = 0.50;
+  ssrPass.intensity.value = 0.72; // ULTRA
   ssrPass.screenEdgeFadeBlack = true;
 
   // Roughness mip blur must not spread reflections back onto matte or nonreflective surfaces; distant ones fade out.
@@ -295,8 +296,9 @@ async function initApp() {
   // Ground Truth Ambient Occlusion from the same depth and normals: contact shading under cars and people and along
   // the foot of every wall. Without a depth pre-pass it can only darken the lit image, so it stays short-range.
   const aoPass = ao(scenePassDepth, scenePassNormal, cameraSystem.camera);
-  aoPass.resolutionScale = 0.5 * RENDER_SCALE; // half of the scene's resolution: no sharper at more, and the cost doubles
-  aoPass.radius.value = 2.0;
+  aoPass.resolutionScale = RENDER_SCALE; // ULTRA: full-resolution AO // half of the scene's resolution: no sharper at more, and the cost doubles
+  aoPass.radius.value = 3.0; // ULTRA: broader contact shading in doorways, under cars and awnings
+  aoPass.samples.value = 24;
   // Edge-aware filter for GTAO's per-pixel noise pattern (no TRAA to resolve it over time)
   const occlusion = denoise(aoPass.getTextureNode(), { depth: scenePassDepth, normal: scenePassNormal, camera: cameraSystem.camera });
   const sceneColor = fsr1(scenePassColor).getTextureNode();

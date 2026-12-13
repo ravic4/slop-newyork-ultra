@@ -855,9 +855,10 @@ test('extended cascade ceiling preserves texel-snapped X/Y bounds, downstream fa
     const stockLight = new SunLight();
     stockLight.position.copy(lighting.sunLight.position);
     stockLight.updateMatrixWorld();
-    stockLight.shadow.mapSize.set(2048, 2048);
+    stockLight.shadow.mapSize.set(4096, 4096);
     stockLight.shadow.camera.near = 0.5;
-    stockLight.shadow.camera.far = 220;
+    stockLight.shadow.camera.far = 320;
+    stockLight.shadow.radius = 2.2; // Ultra settings (js/lighting.js)
     stockLight.shadow.camera.coordinateSystem = WebGPUCoordinateSystem;
     stockLight.shadow.camera._reversedDepth = reversedDepth;
 

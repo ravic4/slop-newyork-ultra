@@ -13,9 +13,9 @@ import * as THREE from 'three/webgpu';
 
 const SHADOW_PROXY_LAYER = 3;
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport
-const CULL_PER_METRE = 1100;
+const CULL_PER_METRE = 1600; // ULTRA: props stay visible further away
 const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at street level
-const CULL_MAX = 2000; // beyond this the props are kept at any distance
+const CULL_MAX = 3200; // ULTRA // beyond this the props are kept at any distance
 const PROXY_CELL = 500; // the far cascade spans ~400 m at street level: a cascade sees a few cells
 const STATIC_CELL = 1000;
 

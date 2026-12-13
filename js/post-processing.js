@@ -14,7 +14,11 @@ import {
   smoothstep,
   length,
   screenUV,
-  screenSize
+  screenSize,
+  screenCoordinate,
+  interleavedGradientNoise,
+  time,
+  fract
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
@@ -41,7 +45,10 @@ function createPostProcessing(renderer, sceneColor, reflections, occlusion) {
   const contrast = uniform(1.0);
   const saturation = uniform(1.0);
   const balance = uniform(new THREE.Vector3(1, 1, 1));
-  const exposed = max(sceneColor.rgb.mul(occlusion).add(reflections.rgb), vec3(0)).mul(exposure).mul(balance);
+  const lensDir = screenUV.sub(0.5);
+  const lensShift = lensDir.mul(length(lensDir)).mul(0.0045);
+  const lensColor = vec3(sceneColor.sample(screenUV.add(lensShift)).r, sceneColor.g, sceneColor.sample(screenUV.sub(lensShift)).b);
+  const exposed = max(lensColor.mul(occlusion).add(reflections.rgb), vec3(0)).mul(exposure).mul(balance);
 
   // Limit only bloom's peak radiance, scaling RGB together to retain neon and lamp colors.
   // The original HDR image keeps its full range for the tone mapper's highlight shoulder.
@@ -49,10 +56,10 @@ function createPostProcessing(renderer, sceneColor, reflections, occlusion) {
   const bloomInput = vec4(exposed.mul(float(8.0).div(max(peak, 8.0))), 1.0);
   const bloomPass = bloom(bloomInput, 0.24, 0.40, 1.20);
   bloomPass.smoothWidth.value = 0.30;
-  bloomPass.setResolutionScale(0.35);
+  bloomPass.setResolutionScale(0.6); // ULTRA: finer glow around lamps and signs
 
   const outputNode = Fn(() => {
-    const color = exposed.add(bloomPass.rgb).toVar();
+    const color = exposed.add(bloomPass.rgb.mul(vec3(1.08, 1.0, 0.9))).toVar();
     const luma = dot(color, vec3(0.2126, 0.7152, 0.0722)).toVar();
 
     // Gentle cool shadow / warm highlight separation; multiply rather than lifting the black level.
@@ -70,8 +77,11 @@ function createPostProcessing(renderer, sceneColor, reflections, occlusion) {
     // Normalize by the corner radius so the lens falloff remains subtle in portrait and landscape.
     const aspect = screenSize.x.div(screenSize.y);
     const radius = length(screenUV.sub(0.5).mul(vec2(aspect, 1))).div(length(vec2(aspect, 1).mul(0.5)));
-    const vignette = float(1).sub(smoothstep(0.35, 1.0, radius).mul(0.12));
-    return vec4(color.mul(vignette), 1.0);
+    const vignette = float(1).sub(smoothstep(0.30, 1.0, radius).mul(0.18)); // ULTRA: a touch more lens falloff
+    // ULTRA: fine animated film grain, strongest in the shadows where real sensors show it
+    const seed = screenCoordinate.xy.add(vec2(fract(time.mul(7.13)), fract(time.mul(3.71))).mul(512.0));
+    const grain = interleavedGradientNoise(seed).sub(0.5).mul(0.05).mul(float(1).sub(smoothstep(0.0, 1.5, luma).mul(0.7)));
+    return vec4(color.mul(vignette).mul(grain.add(1.0)), 1.0);
   })();
 
   // The look shown, and a change of look under way (from what was shown to `to`, eased in and out)
