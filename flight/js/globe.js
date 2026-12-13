@@ -191,6 +191,7 @@ export class Globe {
     const pos = new Float32Array((verts + skirt) * 3);
     const uv = new Float32Array((verts + skirt) * 2);
     const heights = new Float32Array(verts);
+    const water = new Float32Array(verts + skirt);
     const p = new THREE.Vector3();
     const span = 255 / ev.s;
     let i = 0;
@@ -202,7 +203,8 @@ export class Globe {
         const lon = tileLon(n.x + u, n.z);
         let h = 0;
         if (elev && elev.data) h = sampleElevation(elev.data, (ev.ox + u) * span, (ev.oy + v) * span);
-        // the sea is level (the data carries the sea floor)
+        // the sea is level (the data carries the sea floor, which marks where the water is)
+        water[i] = elev && elev.data ? (h < -3 ? 1 : 0) : 0;
         h = Math.max(h, 0);
         heights[i] = h;
         toECEF(lat, lon, h, p).sub(n.center);
@@ -224,6 +226,7 @@ export class Globe {
       pos[o] = pos[src * 3] - up.x * drop;
       pos[o + 1] = pos[src * 3 + 1] - up.y * drop;
       pos[o + 2] = pos[src * 3 + 2] - up.z * drop;
+      water[verts + e] = water[src];
       uv[(verts + e) * 2] = uv[src * 2];
       uv[(verts + e) * 2 + 1] = uv[src * 2 + 1];
     });
@@ -234,6 +237,7 @@ export class Globe {
         index.push(a, c, b, b, c, d);
       }
     }
+    const gridCount = index.length;
     const strip = (base, list, flip) => {
       for (let q = 0; q < S; q++) {
         const a = list[q], b = list[q + 1], c = verts + base + q, d = c + 1;
@@ -248,12 +252,16 @@ export class Globe {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(index);
+    geo.setAttribute('aWater', new THREE.BufferAttribute(water, 1));
+    geo.setIndex(index.slice(0, gridCount));
     geo.computeVertexNormals();
+    const nrm = geo.attributes.normal.array;
+    edge.forEach((src, e) => { nrm.set(nrm.subarray(src * 3, src * 3 + 3), (verts + e) * 3); });
+    geo.setIndex(index);
     geo.computeBoundingSphere();
-    const mat = texture
-      ? new THREE.MeshStandardMaterial({ map: texture, roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
-      : new THREE.MeshStandardMaterial({ map: fallbackTexture(heights, S), roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+    const mat = new THREE.MeshStandardMaterial({ map: texture || fallbackTexture(heights, S), roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+    mat.onBeforeCompile = waterShader;
+    mat.customProgramCacheKey = () => 'globe-water';
     const mesh = new THREE.Mesh(geo, mat);
     mesh.matrixAutoUpdate = true;
     mesh.visible = false;
@@ -336,6 +344,17 @@ export class Globe {
       }
     }
   }
+}
+
+// The sea: darker and glossy, so the sun glints off it
+function waterShader(shader) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float aWater;\nvarying float vWater;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWater = aWater;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vWater;')
+    .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.6 + vec3(0.004, 0.018, 0.035), vWater * 0.7);')
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.16, vWater);');
 }
 
 function sampleElevation(data, fx, fy) {

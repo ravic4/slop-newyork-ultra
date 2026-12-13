@@ -80,6 +80,8 @@ export class Sky {
         blending: THREE.AdditiveBlending,
         vertexShader: `
           varying vec3 vN; varying vec3 vW;
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
           void main() {
             vN = normalize(position);
             vec4 w = modelMatrix * vec4(position, 1.0);
@@ -100,7 +102,6 @@ export class Sky {
           }`
       })
     );
-    limb.material.onBeforeCompile = () => {};
     limb.frustumCulled = false;
     limb.name = 'AtmosphereLimb';
     this.limb = limb;
