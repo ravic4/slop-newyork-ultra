@@ -208,8 +208,13 @@ export class World {
   update(dt, player) {
     this.player = player;
     for (const u of this.units) {
-      if (u.air) this.updateFighter(u, dt, player);
-      else this.updateGround(u, dt, player);
+      // one unit failing must never freeze the whole battle
+      try {
+        if (u.air) this.updateFighter(u, dt, player);
+        else this.updateGround(u, dt, player);
+      } catch (err) {
+        if (!u._reported) { u._reported = true; console.error(`[world] ${u.kind} update failed`, err); }
+      }
     }
     this.updateShots(dt, player);
     this.updateMissiles(dt, player);
@@ -491,6 +496,8 @@ export class World {
 
   muzzle(u) {
     const ud = u.obj.userData;
+    // a unit without a gun model fires from just above itself
+    if (!ud.muzzle || !ud.barrel || !ud.turret) return u.pos.clone().addScaledVector(_w.copy(u.pos).normalize(), u.radius * 0.2 + 3);
     const local = ud.muzzle.clone();
     const b = ud.barrel;
     // barrel -> turret -> unit

@@ -415,6 +415,20 @@ export function destroyer() {
   hull.rotateX(Math.PI / 2);
   hull.translate(0, 9, 0);
   g.add(new THREE.Mesh(hull, m), new THREE.Mesh(new THREE.BoxGeometry(12, 12, 30).translate(0, 15, -5), m));
+  // a close-in weapon system ahead of the bridge: the gun the escort shoots aircraft with
+  const turretG = new THREE.Group();
+  turretG.position.set(0, 22, -24);
+  const barrelG = new THREE.Group();
+  barrelG.add(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3, 8).rotateX(Math.PI / 2).translate(0, 0, -1.5), mat(0x2a2a2a, 0.5, 0.7)));
+  turretG.add(new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 2.4, 12), mat(0xd8dadc, 0.5, 0.3)), barrelG);
+  g.add(turretG);
+  // the deck gun forward
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(4, 2.6, 5).translate(0, 10.3, -52), m);
+  const gunBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 7, 8).rotateX(Math.PI / 2).translate(0, 10.6, -57.5), m);
+  g.add(gun, gunBarrel);
+  g.userData.turret = turretG;
+  g.userData.barrel = barrelG;
+  g.userData.muzzle = new THREE.Vector3(0, 0, -3);
   return g;
 }
 
