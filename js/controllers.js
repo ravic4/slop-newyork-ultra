@@ -30,6 +30,7 @@ import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight, headlightBeamScale } from './vehicle-lights.js';
 import { bryantParkLawn } from './landmarks.js';
 import { polygonContact } from './building-collision.js';
+import { createDamageState, resetDamage, addDent, dentDepth, smokeFrom } from './damage.js';
 
 // Player models, animation and movement for walking, driving, cycling and flying.
 
@@ -234,6 +235,12 @@ class ThirdPersonControllerManager {
     });
 
     this.bindKeyboard();
+  }
+
+  // ULTRA: good as new
+  repairCar() {
+    const c = this.entities.car;
+    if (c && c.dmg) resetDamage(c.dmg);
   }
 
   setCollisionListener(listener) {
@@ -603,6 +610,8 @@ class ThirdPersonControllerManager {
       mesh: root,
       chassisPivot,
       carState,
+      dmg: createDamageState(), // ULTRA: crash damage
+      dentUniforms: [taxiLoftMat.userData.dentA, taxiLoftMat.userData.dentB],
       headLights,
       wheels,
       position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
@@ -987,6 +996,11 @@ class ThirdPersonControllerManager {
           const totalVz = cosH * carEntity.speed + (carEntity.vz || 0);
           const vn = -(totalVx * nx + totalVz * nz);
           if (vn > 0.5) {
+            // ULTRA: walls dent the taxi where it touched them
+            if (carEntity.dmg) {
+              const reachOut = Math.abs(nx * cosH - nz * sinH) * 0.86 + Math.abs(nx * sinH + nz * cosH) * 2.18;
+              addDent(carEntity.dmg, pos.x - nx * reachOut, 0.62, pos.z - nz * reachOut, pos.x, pos.z, carEntity.heading, dentDepth(vn, 1700, 3000), 0.86, 2.2);
+            }
             const headOn = Math.abs(sinH * nx + cosH * nz);
             const sideDot = cosH * nx - sinH * nz;
             carEntity.vx = (carEntity.vx || 0) + nx * vn * 0.42;
@@ -1267,7 +1281,9 @@ class ThirdPersonControllerManager {
       const vx = sin * c.speed + c.vx, vz = cos * c.speed + c.vz;
       const forward = vx * sin + vz * cos;
       const sideways = vx * cos - vz * sin;
-      const speed = driveSpeed(forward, throttle, step, CAR_DRIVE);
+      // ULTRA: a damaged engine pulls less (down to 45% power when wrecked)
+      const power = 1 - Math.min(0.55, (c.dmg ? c.dmg.damage : 0) * 0.5);
+      const speed = driveSpeed(forward, throttle > 0 ? throttle * power : throttle, step, CAR_DRIVE);
       const acceleration = (speed - forward) / step;
       // Braking and cornering share tire grip; air resistance does not use it.
       const tireAcceleration = acceleration + CAR_DRIVE.drag * forward * Math.abs(forward);
@@ -1313,6 +1329,16 @@ class ThirdPersonControllerManager {
     }
     c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car');
     c.chassisPivot.position.y = c.heaveY;
+
+    // ULTRA: show the dents, and smoke from under the hood
+    if (c.dmg && c.dentUniforms[0]) {
+      c.dentUniforms[0].value.fromArray(c.dmg.dentA);
+      c.dentUniforms[1].value.fromArray(c.dmg.dentB);
+      if (c.dmg.damage > 0.3) {
+        const hoodZ = BODY_SPECS.taxi.zFront - 0.75;
+        smokeFrom(c.dmg.damage, c.position.x + Math.sin(c.heading) * hoodZ, c.position.y + 1.05, c.position.z + Math.cos(c.heading) * hoodZ, dt);
+      }
+    }
 
     if (c.carState) {
       c.carState.value.x = braking ? 1 : 0;

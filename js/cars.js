@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { dentInputs, applyDentShading } from './damage.js';
 import { cityUniforms } from './tsl-materials.js';
 import {
   Fn,
@@ -2609,6 +2610,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   mat.roughnessNode = surface.get('roughness');
   mat.metalnessNode = surface.get('metalness');
   mat.emissiveNode = surface.get('emissive');
+
+  // ULTRA: crash damage (per-instance dents for traffic, uniforms for the player's taxi)
+  const dents = dentInputs(fixed);
+  applyDentShading(mat, dents);
+  if (fixed) Object.assign(mat.userData, dents.uniforms);
 
   _carMaterialCache.set(cacheKey, mat);
   return mat;

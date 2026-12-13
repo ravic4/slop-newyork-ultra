@@ -14,6 +14,8 @@ import {
   headlightDistance
 } from './vehicle-lights.js';
 import { minStdRandom } from './random.js';
+import { createDamageState, resetDamage, addDent, dentDepth, smokeFrom, WRECK_DAMAGE } from './damage.js';
+const ZERO_DENT = [0, 0, 0, 0];
 import {
   BODY_SPECS,
   buildCarGeometry,
@@ -140,9 +142,17 @@ function flagRange(attr, n) {
 function createCarAttributes() {
   const dirtyPaint = new Set();
   const dirtyState = new Set();
+  const dirtyDent = new Set();
   return {
-    write(mesh, slot, paint, brake, left, right, style) {
+    write(mesh, slot, paint, brake, left, right, style, dentA = ZERO_DENT, dentB = ZERO_DENT) {
       const attrs = mesh.geometry.attributes;
+      // ULTRA: crash dents
+      const da = attrs.carDentA.array, db = attrs.carDentB.array, d4 = slot * 4;
+      if (da[d4] !== dentA[0] || da[d4 + 1] !== dentA[1] || da[d4 + 2] !== dentA[2] || da[d4 + 3] !== dentA[3]
+        || db[d4] !== dentB[0] || db[d4 + 1] !== dentB[1] || db[d4 + 2] !== dentB[2] || db[d4 + 3] !== dentB[3]) {
+        for (let k = 0; k < 4; k++) { da[d4 + k] = dentA[k]; db[d4 + k] = dentB[k]; }
+        dirtyDent.add(mesh);
+      }
       const p = attrs.paintColor.array;
       const o3 = slot * 3;
       if (p[o3] !== paint[0] || p[o3 + 1] !== paint[1] || p[o3 + 2] !== paint[2]) {
@@ -166,10 +176,15 @@ function createCarAttributes() {
       flagRange(mesh.instanceMatrix, n);
       if (dirtyPaint.has(mesh)) flagRange(mesh.geometry.attributes.paintColor, n);
       if (dirtyState.has(mesh)) flagRange(mesh.geometry.attributes.carState, n);
+      if (dirtyDent.has(mesh)) {
+        flagRange(mesh.geometry.attributes.carDentA, n);
+        flagRange(mesh.geometry.attributes.carDentB, n);
+      }
     },
     clear() {
       dirtyPaint.clear();
       dirtyState.clear();
+      dirtyDent.clear();
     }
   };
 }
@@ -246,7 +261,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       reaction: 0.6 + Math.random() * 0.4,
       x: 0, z: 0, prevX: 0, prevZ: 0, tx: 0, tz: 1, nose: 0, yaw: 0, yawRate: 0, steer: 0, delta: 0,
       pitch: 0, roll: 0, pitchVel: 0, rollVel: 0, vx: 0, vz: 0, yawOffset: 0, yawVel: 0, impactTime: 0,
-      pAhead: Infinity, pRight: 0, pSpeed: 0, wheelSpin: Math.random() * Math.PI * 2
+      pAhead: Infinity, pRight: 0, pSpeed: 0, wheelSpin: Math.random() * Math.PI * 2,
+      dmg: createDamageState(), wrecked: false // ULTRA: crash damage
     };
   }
 
@@ -387,6 +403,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     const lodMesh = (g) => {
       g.setAttribute('paintColor', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3));
       g.setAttribute('carState', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+      g.setAttribute('carDentA', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+      g.setAttribute('carDentB', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
       return new THREE.InstancedMesh(g, mat, n);
     };
     const halfWidth = Math.max(...spec.halfWidth.map((p) => p[1])) + spec.archFlare;
@@ -1722,6 +1740,19 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     if (dv > CRASH_SPEED) v.shaken = Math.max(v.shaken, clock + 4 + Math.min(3, (dv - CRASH_SPEED) * 0.5));
   }
 
+  // ULTRA: a crash at (x, z) closing at `speed` dents car v (hit by `otherMass` kg); enough of them wreck it: it stops,
+  // hazards on, for half a minute, smoking
+  function damageVehicle(v, x, z, speed, otherMass) {
+    if (v.bus || !v.dmg) return;
+    const kind = CAR_KINDS[v.bodyType];
+    const mass = kind ? kind.mass : 1600;
+    addDent(v.dmg, x, 0.6, z, v.x, v.z, v.yaw + v.yawOffset, dentDepth(speed, mass, otherMass), v.halfWidth, v.half);
+    if (!v.wrecked && v.dmg.damage >= WRECK_DAMAGE) {
+      v.wrecked = true;
+      v.shaken = Math.max(v.shaken, clock + 30);
+    }
+  }
+
   // Do bodies a and b touch this frame (swept from where they were, or overlapping)? Then the contact is in vehicleHit,
   // its impulse applied to their velocities, and the speed they closed at is returned (0 just touching); else -1
   function touch(a, b) {
@@ -1782,6 +1813,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       pe.heaveVel += Math.min(0.7, kick * 0.06);
     }
     impact(v, -hit.nx, -hit.nz, hit.impulse / b.mass);
+    // ULTRA: both cars take the dent
+    if (pe.type === 'car') {
+      damageVehicle(v, hit.x, hit.z, speed, a.mass);
+      if (pe.dmg) addDent(pe.dmg, hit.x, 0.62, hit.z, pe.position.x, pe.position.z, pe.heading || 0, dentDepth(speed, a.mass, b.mass), 0.86, 2.2);
+    }
     if (pe.type !== 'person') crunch(pe, v, 0.58, speed);
   }
 
@@ -1817,6 +1853,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
         writeTrafficVelocity(o, contactB);
         impact(v, hit.nx, hit.nz, hit.impulse / contactA.mass);
         impact(o, -hit.nx, -hit.nz, hit.impulse / contactB.mass);
+        damageVehicle(v, hit.x, hit.z, speed, contactB.mass);
+        damageVehicle(o, hit.x, hit.z, speed, contactA.mass);
         crunch(v, o, 0.56, speed);
         if (o.contactStep !== collisionStep) {
           o.contactStep = collisionStep;
@@ -1851,6 +1889,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     v.dl = v.dlv = 0;
     calm(v);
     v.shaken = 0;
+    resetDamage(v.dmg); // ULTRA: a fresh car
+    v.wrecked = false;
     v.vx = v.vz = v.yawOffset = v.yawVel = v.pitch = v.pitchVel = v.roll = v.rollVel = 0;
     locate(v);
     v.prevX = v.x;
@@ -1892,6 +1932,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   // cones) are skipped altogether.
   const CAR_PROXY_DISTANCE = 90;
   const carAttributes = createCarAttributes();
+  let frameDt = 1 / 60; // ULTRA: for smoke emission
   let dirtyWheelStyles = false;
   const litVehicles = [];
   let litVehicleCount = 0;
@@ -1978,7 +2019,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     }
 
     const L = lampState(c);
-    carAttributes.write(bodyInst, slot, c.paint, L[0], L[1], L[2], c.style);
+    carAttributes.write(bodyInst, slot, c.paint, L[0], L[1], L[2], c.style, c.dmg.dentA, c.dmg.dentB);
+    if (c.dmg.damage > 0.3) {
+      const hoodZ = spec.zFront - 0.75;
+      smokeFrom(c.dmg.damage, c.x + sinY * hoodZ, 1.05, c.z + cosY * hoodZ, frameDt);
+    }
 
     // Soft Under-Car Contact Shadow (AO) stays flat on the asphalt, sized to the body kind
     const visIdx = visibleCars++;
@@ -2145,6 +2190,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
   let vehicleCursor = 0;
 
   function update(dt, elapsed, focusPos = null, playerEntity = null, activeMode = 'car', camera = null) {
+    frameDt = dt;
     clock = elapsed;
     avePhase = signalPhase(elapsed, true);
     stPhase = signalPhase(elapsed, false);
@@ -2427,6 +2473,8 @@ function createHighwayTraffic(scene, lanes) {
       const geo = lod === 2 ? buildCarProxyGeometry(spec) : buildCarGeometry(spec, lod === 0);
       geo.setAttribute('paintColor', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3));
       geo.setAttribute('carState', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+      geo.setAttribute('carDentA', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+      geo.setAttribute('carDentB', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
       const mesh = new THREE.InstancedMesh(geo, createLoftedCarMaterial(spec), n);
       mesh.count = 0;
       mesh.frustumCulled = false;

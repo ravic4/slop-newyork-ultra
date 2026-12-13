@@ -2,6 +2,14 @@ const vm = require('node:vm');
 
 // Keep the existing isolated unit harnesses synchronous. Only the app's static import/export declarations
 // are adapted; dependencies are explicit namespace stubs, and the production function bodies run unchanged.
+// Ultra's crash-damage module (js/damage.js) is cosmetic to every harness: a no-op stand-in unless a test supplies one
+const DAMAGE_STUB = {
+  createDamageState: () => ({ dentA: [0, 0, 0, 0], dentB: [0, 0, 0, 0], damage: 0 }),
+  resetDamage: () => {}, addDent: () => 0, dentDepth: () => 0, smokeFrom: () => {},
+  dentInputs: () => ({ a: null, b: null, uniforms: null }), applyDentShading: () => {},
+  initDamageFX: () => {}, updateDamageFX: () => {}, WRECK_DAMAGE: 1, SMOKE_DAMAGE: 0.35
+};
+
 function loadModule(source, { imports = {}, globals = {}, filename = 'module.js' } = {}) {
   const exported = [];
   const names = (list) => list.split(',').map((name) => name.trim()).filter(Boolean).map((name) => {
@@ -10,6 +18,7 @@ function loadModule(source, { imports = {}, globals = {}, filename = 'module.js'
     return [match[1], match[2] || match[1]];
   });
   let code = source.replace(/^import\s+(\*[\s\S]*?|\{[\s\S]*?\})\s+from\s+(['"])([^'"\n]+)\2\s*;/gm, (_declaration, bindings, _quote, specifier) => {
+    if (specifier === './damage.js' && !Object.hasOwn(imports, specifier)) imports[specifier] = DAMAGE_STUB;
     if (!Object.hasOwn(imports, specifier)) throw new Error(`Missing import stub: ${specifier}`);
     const namespace = /^\*\s+as\s+([\w$]+)$/.exec(bindings.trim());
     const target = `imports[${JSON.stringify(specifier)}]`;

@@ -184,7 +184,7 @@ function trafficHarness(vehicles) {
   const context = { ...physics, vehicles, contactA: {}, contactB: {}, vehicleHit: {}, impacted: [], collisionStep: 0, clock: 0,
     clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)),
     shove(v, dx, dz) { v.x += dx; v.z += dz; },
-    reportCollision() {}, spawnCollisionSparks() {}, changeLanes() {},
+    reportCollision() {}, spawnCollisionSparks() {}, changeLanes() {}, damageVehicle() {}, addDent() {}, dentDepth() { return 0; },
     accelerate(v) { v.acc = -3; }, steer() {}, enter() {}, leave() {} };
   vm.runInNewContext(['CRASH_SPEED', 'SLIDE_FRICTION', 'SHOVE_REACH'].map(trafficConst).join('\n'), context);
   for (const name of ['readTrafficBody', 'writeTrafficVelocity', 'impact', 'touch', 'crunch', 'collideWithPlayer', 'collideTraffic',

@@ -22,6 +22,7 @@ import { LightingSystem } from './lighting.js';
 import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
+import { initDamageFX, updateDamageFX } from './damage.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -152,6 +153,7 @@ async function initApp() {
   ], streetDetails.signalIntersections);
   markInit('traffic');
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
+  initDamageFX(trafficSystem.group); // ULTRA: crash smoke rides along with the (dynamic) traffic group
   await showLoadingStage('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   markInit('roadPaint');
@@ -335,7 +337,7 @@ async function initApp() {
   // Keyboard guide for each mode: [keys, action]
   const controlHints = {
     person: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit']],
-    car: [[['W', 'S'], 'Drive / Reverse'], [['A', 'D'], 'Steer'], [['B'], 'Horn'], [['Drag'], 'Orbit']],
+    car: [[['W', 'S'], 'Drive / Reverse'], [['A', 'D'], 'Steer'], [['B'], 'Horn'], [['R'], 'Repair'], [['Drag'], 'Orbit']],
     cyclist: [[['W', 'S'], 'Pedal / Brake'], [['Space'], 'Brake'], [['A', 'D'], 'Lean & Turn'], [['Drag'], 'Orbit']],
     helicopter: [[['W', 'S'], 'Pitch'], [['A', 'D'], 'Yaw'], [['Space', 'E'], 'Ascend'], [['Q', 'C'], 'Descend']]
   };
@@ -628,6 +630,9 @@ async function initApp() {
       case 'KeyH':
         if (hudToggleBtn) hudToggleBtn.click();
         break;
+      case 'KeyR': // ULTRA: repair the taxi
+        controllerManager.repairCar();
+        break;
       case 'KeyN':
         if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) audioSystem.setEnabled(!audioSystem.enabled);
         break;
@@ -744,6 +749,11 @@ async function initApp() {
 
   if (elFps) elFps.textContent = '60';
 
+  // ULTRA: frame-rate governor state (see the animation loop)
+  const GOV_MAX = Math.min(window.devicePixelRatio || 1, 1.5);
+  const GOV_MIN = 0.55;
+  let govRatio = GOV_MAX, govFrames = 0, govTime = 0;
+
   renderer.setAnimationLoop((now) => {
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
@@ -779,6 +789,8 @@ async function initApp() {
     if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
+
+    updateDamageFX(dt, cameraSystem.camera); // ULTRA: crash smoke
 
     // Render frame via TSL RenderPipeline (SSR + Bloom)
     if (!warmedUp) {
@@ -822,6 +834,26 @@ async function initApp() {
     // their actual frame rate (updates DOM every 250ms).
     frameCount++;
     fpsTimer += Math.max(0, rawDt);
+    // ULTRA: dynamic resolution. Every couple of seconds, step the render resolution down when the frame rate sags
+    // below 45 fps and back up toward full Ultra resolution when there is headroom over 57 fps
+    if (warmedUp && !document.hidden) {
+      govFrames++;
+      govTime += Math.max(0, rawDt);
+      if (govTime >= 1.5) {
+        const fps = govFrames / govTime;
+        govFrames = 0;
+        govTime = 0;
+        let next = govRatio;
+        if (fps < 45) next = Math.max(GOV_MIN, govRatio * (fps < 30 ? 0.8 : 0.9));
+        else if (fps > 57) next = Math.min(GOV_MAX, govRatio * 1.08);
+        if (Math.abs(next - govRatio) > 0.02) {
+          govRatio = next;
+          renderer.setPixelRatio(govRatio);
+          renderer.setSize(window.innerWidth, window.innerHeight);
+          if (elFps) elFps.title = `Render resolution ${Math.round(govRatio * 100)}% (adapts to hold the frame rate)`;
+        }
+      }
+    }
     if (fpsTimer >= 0.25) {
       const currentFps = Math.round(frameCount / fpsTimer);
       frameCount = 0;
