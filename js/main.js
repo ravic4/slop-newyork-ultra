@@ -23,6 +23,7 @@ import { NYCMapSystem } from './nyc-map.js';
 import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 import { initDamageFX, updateDamageFX } from './damage.js';
+import { createWantedSystem } from './wanted.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -164,6 +165,13 @@ async function initApp() {
   markInit('traffic');
   const highwayTraffic = createHighwayTraffic(scene, cityGrid.highwayLanes);
   initDamageFX(trafficSystem.group); // ULTRA: crash smoke rides along with the (dynamic) traffic group
+  // ULTRA: the wanted level hears every crash too (the audio system holds the one listener slot, so share it)
+  let wanted = null;
+  {
+    const setListener = trafficSystem.setCollisionListener;
+    trafficSystem.setCollisionListener = (l) => setListener((e) => { if (l) l(e); wanted?.crime(e); });
+    trafficSystem.setCollisionListener(null);
+  }
   await showLoadingStage('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
   markInit('roadPaint');
@@ -234,7 +242,10 @@ async function initApp() {
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
+  wanted = createWantedSystem({ scene, trafficSystem, controllerManager, audioSystem, camera: cameraSystem.camera });
+  window.__wanted = wanted;
   const dynamicRoots = [
+    wanted.group,
     trafficSystem.group,
     highwayTraffic.group,
     scene.getObjectByName('StoreClusteredLights'),
@@ -784,6 +795,7 @@ async function initApp() {
       cameraSystem.camera
     );
     highwayTraffic.update(dt, cameraSystem.camera, controllerManager.getActiveEntity(), controllerManager.activeMode);
+    wanted.update(dt, elapsed); // ULTRA: police, helicopters, tanks
     if (!document.hidden && now >= nextPlayerSave) {
       savePlayerState();
       nextPlayerSave = now + 5000;

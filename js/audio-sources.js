@@ -91,6 +91,7 @@ class CityAudioSources {
     this.buses = trafficSystem.buses;
     this.peds = trafficSystem.peds;
     this.highwayCars = highwayTraffic.cars;
+    this.extra = trafficSystem.audioExtra || []; // ULTRA: pursuit units (wanted.js) push themselves here
     this.signalSites = streetDetails.audioSignals;
     this.motors = new NearestSources(10);
     this.sirens = new NearestSources(2);
@@ -208,6 +209,13 @@ class CityAudioSources {
         car.v, roadLoad(car.v, car.acc, 1.6), car.yaw, false, false, seedAt(2000 + i), car.v < 0.5);
     }
     this.snapshot.traffic = unit(this.snapshot.traffic / 16);
+    // ULTRA: pursuit units (wanted.js): cruisers with sirens, helicopters, tanks
+    for (let i = 0; i < this.extra.length; i++) {
+      const u = this.extra[i];
+      if (!u.active) continue;
+      this.motor(u, u.engine, u.x, (u.y || 0) + 0.7, u.z, u.speed, u.load ?? 0.6, u.heading, !!u.siren, false,
+        seedAt(3000 + i), false, u.gain ?? 1, u.engine === 'helicopter' ? 500 : 160);
+    }
 
     for (let i = 0; i < this.peds.length; i++) {
       const ped = this.peds[i];

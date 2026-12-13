@@ -581,8 +581,27 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
       m.ref = v;
       m.knocks = v.speed > 3; // drivers stop for people in their way: only one swerving (or careering) runs into them
     }
+    // ULTRA: pursuit units (wanted.js) knock people down too
+    for (const ext of externalBodies) {
+      if (!ext.active || Math.abs(ext.x - focusX) > MOVER_RADIUS || Math.abs(ext.z - focusZ) > MOVER_RADIUS) continue;
+      const m = take();
+      m.x = ext.x; m.z = ext.z; m.y = ext.y || 0;
+      m.heading = ext.heading;
+      m.vx = ext.vx; m.vz = ext.vz;
+      m.yawRate = ext.angularVel || 0;
+      m.pitch = 0; m.roll = 0;
+      m.shape = shapeOf(ext.moverKind || 'sedan');
+      m.mass = ext.mass;
+      m.ref = ext;
+      m.knocks = Math.hypot(ext.vx, ext.vz) > 2;
+    }
     movers.length = n;
     for (let i = 0; i < n; i++) movers[i] = moverPool[i];
+  }
+  const externalBodies = [];
+  function setExternalBodies(list) {
+    externalBodies.length = 0;
+    if (list) externalBodies.push(...list);
   }
 
   // The people the player's taxi knocks down (or drives over) push back on it: it slows, and the chassis dips and bumps
@@ -1821,6 +1840,44 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     if (pe.type !== 'person') crunch(pe, v, 0.58, speed);
   }
 
+  // ULTRA: an outside body (a police cruiser or a tank from wanted.js) against traffic: the same contact as the
+  // player's, with `ext` (x, z, prevX, prevZ, heading, halfW, halfL, mass, vx, vz, angularVel) updated in place.
+  // `ext.crush` multiplies the dents it gives. Returns the number of cars it hit.
+  function collideExternal(ext) {
+    let hits = 0;
+    const a = contactA, b = contactB, hit = vehicleHit;
+    for (const v of vehicles) {
+      if (!v.edge) continue;
+      const reach = v.half + ext.halfL + ext.halfW + 2;
+      if (Math.abs(ext.x - v.x) > reach || Math.abs(ext.z - v.z) > reach) continue;
+      a.x = ext.x; a.z = ext.z;
+      a.prevX = ext.prevX ?? ext.x; a.prevZ = ext.prevZ ?? ext.z;
+      a.sin = Math.sin(ext.heading); a.cos = Math.cos(ext.heading);
+      a.halfW = ext.halfW; a.halfL = ext.halfL;
+      a.mass = ext.mass;
+      a.vx = ext.vx; a.vz = ext.vz;
+      a.angularVel = ext.angularVel || 0;
+      readTrafficBody(v, b);
+      const speed = touch(a, b);
+      if (speed < 0) continue;
+      const pShare = b.mass / (a.mass + b.mass);
+      ext.x = hit.ax + hit.nx * hit.depth * pShare;
+      ext.z = hit.az + hit.nz * hit.depth * pShare;
+      shove(v, hit.bx - v.x - hit.nx * hit.depth * (1 - pShare), hit.bz - v.z - hit.nz * hit.depth * (1 - pShare));
+      const remainder = Math.max(0, hit.depth * (1 - pShare) + (v.x - hit.bx) * hit.nx + (v.z - hit.bz) * hit.nz);
+      ext.x += hit.nx * remainder;
+      ext.z += hit.nz * remainder;
+      if (speed <= 0) continue;
+      hits++;
+      writeTrafficVelocity(v, b);
+      ext.vx = a.vx; ext.vz = a.vz; ext.angularVel = a.angularVel;
+      impact(v, -hit.nx, -hit.nz, hit.impulse / b.mass);
+      damageVehicle(v, hit.x, hit.z, speed * (ext.crush || 1), a.mass);
+      crunch(ext, v, 0.58, speed);
+    }
+    return hits;
+  }
+
   // Traffic against traffic. Only vehicles knocked about need pair contacts: they are queued, and so is each vehicle
   // they hit in turn, every pair met once a frame (before any instance matrices are written)
   function collideTraffic() {
@@ -2330,6 +2387,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, signalIntersections) {
     group,
     update,
     setCollisionListener,
+    collideExternal,
+    setExternalBodies,
+    audioExtra: [],
+    sparks: (x, y, z, nx, nz, speed) => spawnCollisionSparks(x, y, z, nx, nz, speed),
     cars,
     buses,
     peds: pedestrianSystem.peds,
