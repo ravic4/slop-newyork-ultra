@@ -2,11 +2,11 @@
 // airspeed and altitude tapes, G, Mach, angle of attack, throttle, weapons, target boxes with lock, radar, warnings.
 
 import * as THREE from 'three';
-import { enuFrame, fromECEF } from './geo.js';
+import { enuFrame, fromECEF, bearing } from './geo.js';
 
-const GREEN = '#58ff8c';
+const GREEN = '#e3fbff';
 const RED = '#ff5040';
-const AMBER = '#ffc040';
+const AMBER = '#ffb276';
 const _p = new THREE.Vector3();
 
 export class HUD {
@@ -52,17 +52,24 @@ export class HUD {
     g.shadowColor = 'rgba(0,0,0,0.6)';
     g.shadowBlur = 3;
 
+    const cockpit = s.camMode==='cockpit';
+    const compact = W<720 || H<460;
     if (!a.crashed) {
+      const camPos=origin.clone().add(cam.position);
+      if(cockpit) {
       // --- pitch ladder, from the true horizon around the aircraft
       const geo = fromECEF(a.pos);
       const { east, north, up } = enuFrame(geo.lat, geo.lon);
-      const camPos = origin.clone().add(cam.position);
+
       const hdg = i.heading * Math.PI / 180;
       const hf = north.clone().multiplyScalar(Math.cos(hdg)).addScaledVector(east, Math.sin(hdg));
       const hr = hf.clone().cross(up).normalize();
       g.save();
       g.beginPath();
-      g.rect(cx - 260, cy - 230, 520, 460);
+      g.rect(cx - H*.16, cy - H*.13, H*.32, H*.25);
+      g.font='500 11px JB, monospace';
+      g.strokeStyle=g.fillStyle='#90ffce';
+      g.lineWidth=1.15;
       g.clip();
       for (let e = -90; e <= 90; e += 5) {
         const er = e * Math.PI / 180;
@@ -86,8 +93,13 @@ export class HUD {
         g.stroke();
       }
       g.setLineDash([]);
+      g.restore();
+      }
+      g.save();
+      g.strokeStyle=cockpit?'#90ffce':'#f4fcff';
+      g.lineWidth=1.5;
       // flight-path marker: where the aircraft is actually going
-      if (a.vel.lengthSq() > 4) {
+      if (a.vel.lengthSq() > 4 && s.camMode!=='orbit') {
         const fp = this.project(camPos.clone().addScaledVector(a.vel.clone().normalize(), 5000), origin, cam);
         if (fp) {
           g.beginPath();
@@ -101,56 +113,16 @@ export class HUD {
       g.restore();
       // boresight (where the nose points)
       const nose = this.project(camPos.clone().addScaledVector(a.axes().fwd.clone(), 5000), origin, cam);
-      if (nose) {
+      if (nose && (cockpit || s.contacts.length)) {
         g.beginPath();
         g.moveTo(nose.x - 12, nose.y); g.lineTo(nose.x - 4, nose.y + 6); g.lineTo(nose.x, nose.y); g.lineTo(nose.x + 4, nose.y + 6); g.lineTo(nose.x + 12, nose.y);
         g.stroke();
       }
 
-      // --- heading tape
-      g.textAlign = 'center';
-      for (let d = -30; d <= 30; d += 5) {
-        const h = (Math.round(i.heading / 5) * 5 + d + 360) % 360;
-        const off = ((h - i.heading + 540) % 360) - 180;
-        const x = cx + off * 8;
-        if (Math.abs(off) > 32) continue;
-        g.beginPath();
-        g.moveTo(x, 40); g.lineTo(x, h % 10 === 0 ? 30 : 35);
-        g.stroke();
-        if (h % 10 === 0) g.fillText(h === 0 ? 'N' : h === 90 ? 'E' : h === 180 ? 'S' : h === 270 ? 'W' : String(h / 10).padStart(2, '0'), x, 24);
-      }
-      g.strokeRect(cx - 24, 44, 48, 20);
-      g.fillText(String(Math.round(i.heading)).padStart(3, '0'), cx, 59);
-
-      // --- speed (knots, indicated) and altitude (feet) boxes with tapes
-      const kias = i.ias * 1.94384, ft = i.alt * 3.28084;
-      this.tape(cx - 300, cy, kias, 10, 50, 'left');
-      this.tape(cx + 300, cy, ft, 100, 500, 'right');
-      g.textAlign = 'left';
-      g.fillText(`M ${i.mach.toFixed(2)}`, cx - 340, cy + 150);
-      g.fillText(`G ${i.g.toFixed(1)}`, cx - 340, cy + 170);
-      g.fillText(`α ${i.alpha.toFixed(1)}°`, cx - 340, cy + 190);
-      g.fillText(`GS ${Math.round(i.tas * 1.94384)}`, cx - 340, cy + 210);
-      g.textAlign = 'right';
-      g.fillText(`VS ${Math.round(i.vs * 196.85)}`, cx + 340, cy + 150);
-      g.fillText(`R ${Math.round(Math.max(0, i.agl) * 3.28084)}`, cx + 340, cy + 170);
-      const tp = a.controls.throttle;
-      g.fillText(`THR ${Math.round(tp * 100)}%${a.afterburner ? ' AB' : ''}`, cx + 340, cy + 190);
-      if (s.timeWarp > 1) { g.fillStyle = AMBER; g.fillText(`TIME x${s.timeWarp}`, cx + 340, cy + 210); g.fillStyle = GREEN; }
-
-      // --- configuration and weapons
-      g.textAlign = 'left';
-      const cfg = [a.gearDown ? 'GEAR' : null, a.flaps ? 'FLAPS' : null, a.hook ? 'HOOK' : null, a.controls.brakes ? 'BRAKE' : null].filter(Boolean).join('  ');
-      g.fillText(cfg, cx - 340, cy + 240);
-      const w = s.weapon;
-      const am = a.ammo;
-      const wtxt = { gun: `GUN ${am.gun}`, missile: `MSL ${am.missiles}`, bomb: `BOMB ${am.bombs}` }[w] || '';
-      g.fillText(`${wtxt}   FLR ${am.flares}`, cx - 340, cy + 260);
-      // health
-      g.fillStyle = a.health > 50 ? GREEN : a.health > 25 ? AMBER : RED;
-      g.fillText(`HULL ${Math.max(0, Math.round(a.health))}%`, cx - 340, cy + 280);
-      g.fillStyle = GREEN;
-
+      this.telemetry(s,W,H,cockpit,compact);
+      g.font='500 13px JB, monospace';
+      g.lineWidth=1.5;
+      g.strokeStyle=g.fillStyle=GREEN;
       // --- target box and lock
       if (s.target && s.target.alive) {
         const tp2 = this.project(s.target.pos, origin, cam);
@@ -190,7 +162,7 @@ export class HUD {
       }
       g.strokeStyle = GREEN;
       // waypoint
-      if (s.waypoint) {
+      if (s.waypoint && !s.mission?.circuit) {
         const p = this.project(s.waypoint.pos, origin, cam);
         if (p) {
           g.strokeStyle = AMBER; g.fillStyle = AMBER;
@@ -202,7 +174,7 @@ export class HUD {
       }
 
       // --- radar: 40 km, heading up
-      this.radar(W - 120, H - 140, 90, s, i.heading);
+      if (s.contacts.length && !compact && !cockpit) this.radar(W - 100, H - 122, 72, s, i.heading);
 
       // --- warnings
       g.textAlign = 'center';
@@ -218,92 +190,92 @@ export class HUD {
       g.fillStyle = GREEN;
     }
 
-    // --- mission panel (top left) and messages
-    g.textAlign = 'left';
-    g.font = '600 14px system-ui, sans-serif';
-    let y = 92;
-    if (s.mission) {
-      g.fillStyle = '#fff';
-      g.fillText(s.mission.title, 20, y);
-      y += 20;
-      for (const o of s.objectives) {
-        g.fillStyle = o.done ? '#7dff9e' : o.failed ? RED : o.current ? '#fff' : 'rgba(255,255,255,0.55)';
-        g.fillText(`${o.done ? '✓' : o.failed ? '✗' : o.current ? '▸' : '·'} ${o.label}${o.progress ? `  ${o.progress}` : ''}`, 20, y);
-        y += 18;
-      }
-      if (s.timeLeft !== null && s.timeLeft !== undefined) {
-        g.fillStyle = s.timeLeft < 60 ? RED : '#fff';
-        g.fillText(`Time ${Math.floor(s.timeLeft / 60)}:${String(Math.floor(s.timeLeft % 60)).padStart(2, '0')}`, 20, y + 4);
-      }
-    }
-    g.textAlign = 'center';
-    g.font = '700 18px system-ui, sans-serif';
-    let my = H * 0.28;
+    g.textAlign='center';
+    g.font='550 15px Inter, sans-serif';
+    let n=0;
     for (const m of this.messages) {
-      m.t -= dt;
-      g.globalAlpha = Math.min(1, m.t);
-      g.fillStyle = m.color;
-      g.fillText(m.text, cx, my);
-      my += 26;
+      m.t-=dt; g.globalAlpha=THREE.MathUtils.clamp(m.t*2,0,1);
+      g.fillStyle=m.color;
+      g.fillText(m.text,cx,H*(s.mission?.circuit ? .68 : .2)+22*n++,W*.78);
     }
-    g.globalAlpha = 1;
-    this.messages = this.messages.filter((m) => m.t > 0);
-
-    if (a.crashed) {
-      g.fillStyle = 'rgba(0,0,0,0.45)';
-      g.fillRect(0, cy - 60, W, 120);
-      g.fillStyle = '#fff';
-      g.font = '800 30px system-ui, sans-serif';
-      g.fillText(a.crashReason || 'Destroyed', cx, cy - 8);
-      g.font = '600 16px system-ui, sans-serif';
-      g.fillText('Enter: try again     M: missions', cx, cy + 26);
-    }
-    if (s.result) {
-      g.fillStyle = 'rgba(0,0,0,0.5)';
-      g.fillRect(0, cy - 70, W, 140);
-      g.fillStyle = s.result.win ? '#7dff9e' : RED;
-      g.font = '800 34px system-ui, sans-serif';
-      g.fillText(s.result.win ? 'MISSION COMPLETE' : 'MISSION FAILED', cx, cy - 12);
-      g.fillStyle = '#fff';
-      g.font = '600 16px system-ui, sans-serif';
-      g.fillText(`${s.result.text}     Enter: fly again     M: missions`, cx, cy + 24);
-    }
+    g.globalAlpha=1;
+    this.messages=this.messages.filter(m=>m.t>0);
   }
 
-  tape(x, cy, value, minor, major, side) {
-    const { g } = this;
-    const px = 16 / minor; // pixels per unit: 16 px per minor tick
+  telemetry(s,W,H,cockpit,compact) {
+    const g=this.g, a=s.aircraft, i=a.info, x=W/2;
+    const hdg=n=>String((Math.round(n)+360)%360).padStart(3,'0')+'°';
+    const txt=(t,x,y,sz=13,tint='#fff',align='center',max=W)=>{
+      g.font='500 '+sz+'px JB, monospace';g.textAlign=align;g.fillStyle=tint;
+      g.fillText(t,x,y,max);
+    };
+    const plate=(x,y,w,h)=>{
+      g.shadowBlur=0;
+      g.fillStyle='rgba(6,19,34,.67)';
+      g.beginPath();g.roundRect(x,y,w,h,7);g.fill();
+      g.strokeStyle='rgba(235,246,255,.22)';g.lineWidth=1;g.stroke();
+      g.shadowBlur=2;
+    };
     g.save();
-    g.beginPath();
-    g.rect(x - 60, cy - 160, 120, 320);
-    g.clip();
-    g.textAlign = side === 'left' ? 'right' : 'left';
-    const base = Math.floor(value / minor) * minor;
-    for (let k = -20; k <= 20; k++) {
-      const v = base + k * minor;
-      const y = cy - (v - value) * px;
-      const len = v % major === 0 ? 14 : 7;
-      g.beginPath();
-      if (side === 'left') { g.moveTo(x + 40, y); g.lineTo(x + 40 - len, y); }
-      else { g.moveTo(x - 40, y); g.lineTo(x - 40 + len, y); }
-      g.stroke();
-      if (v % major === 0 && v >= 0) g.fillText(String(v), side === 'left' ? x + 22 : x - 22, y + 5);
+    const top=compact?69:40;
+    if(W>695) {
+      const step=Math.min(6,(W-432)/62);
+      g.strokeStyle='#fff';g.lineWidth=1;
+      for(let j=-6;j<=6;j++){
+        const h=Math.round(i.heading/5)*5+j*5, dx=x+(h-i.heading)*step;
+        if(Math.abs(dx-x)<43)continue;
+        g.globalAlpha=1-Math.abs(j)*.085;
+        g.beginPath();g.moveTo(dx,top+12);g.lineTo(dx,top+(h%10===0?4:8));g.stroke();
+        if(h%10===0)txt(({0:'N',90:'E',180:'S',270:'W'})[(h+360)%360]||hdg(h).slice(0,3),dx,top-2,11);
+      }
+      g.globalAlpha=1;
+    }
+    plate(x-34,top-18,68,36);
+    txt(hdg(i.heading),x,top+6,17);
+    if(!cockpit) {
+      const bottom=H-(compact?15:26), touch=matchMedia('(pointer:coarse)').matches;
+      const cols=compact?3:6;
+      const width=Math.min(cols*106,W-(touch&&W>585?330:32));
+      const shift=touch&&W<=585?140:0;
+      plate(x-width/2,bottom-64-shift,width,64);
+      const data=[
+        ['IAS / KT',Math.round(i.ias*1.94384)], ['ALT / FT',Math.round(i.alt*3.28084).toLocaleString('en-US')],
+        ['POWER',Math.round(a.controls.throttle*100)+'%'],['MACH',i.mach.toFixed(2)],
+        ['V/S · FPM',Math.round(i.vs*196.85)],['LOAD',i.g.toFixed(1)+' G']
+      ];
+      for(let k=0;k<cols;k++) {
+        const pos=x-width/2+(k+.5)*width/cols;
+        txt(data[k][0],pos,bottom-42-shift,10,'#c7d9e8');
+        txt(data[k][1],pos,bottom-16-shift,compact?16:18,k===2&&a.afterburner?AMBER:'#fff');
+      }
+    }
+    const cfg=[a.gearDown?'GEAR':null,a.flaps?'FLAPS':null,a.hook?'HOOK':null,a.controls.brakes?'BRAKES':null,
+      s.timeWarp>1?'×'+s.timeWarp:null].filter(Boolean).join('  ');
+    if(cfg)txt(cfg,x,H*(cockpit ? .62 : .76),13,AMBER);
+    const y=compact?110:85;
+    if(s.mission){
+      const o=s.objectives.find(o=>o.current&&!o.done)||s.objectives.find(o=>!o.done);
+      let info=o?.label||s.mission.title;
+      const wp=s.waypoint;
+      if(wp && o && (o.kind==='gate'||o.wp!==undefined)) info=wp.label+'   '+hdg(bearing(i.lat,i.lon,wp.lat,wp.lon))+'   '+(wp.pos.distanceTo(a.pos)/1000).toFixed(1)+' km';
+      const t=s.timeLeft==null?'':'  ·  '+Math.floor(s.timeLeft/60)+':'+String(Math.floor(s.timeLeft%60)).padStart(2,'0');
+      const width=Math.min(W-36,Math.max(228,info.length*8.5+24));
+      plate(18,y-10,width,62);
+      txt(s.mission.title+t,31,y+12,12,AMBER,'left',width-26);
+      txt(info,31,y+36,13,'#fff','left',width-26);
+      if(s.contacts.length && !compact) {
+        txt('HULL '+Math.max(0,Math.round(a.health))+'%  ·  '+s.weapon.toUpperCase()+' '+a.ammo[({gun:'gun',missile:'missiles',bomb:'bombs'})[s.weapon]],22,y+77,12,'#fff','left');
+      }
     }
     g.restore();
-    g.fillStyle = 'rgba(0,20,0,0.6)';
-    g.fillRect(x - 46, cy - 13, 92, 26);
-    g.fillStyle = GREEN;
-    g.strokeRect(x - 46, cy - 13, 92, 26);
-    g.textAlign = 'center';
-    g.fillText(String(Math.round(value)), x, cy + 5);
   }
 
   radar(x, y, r, s, heading) {
     const { g } = this;
     const a = s.aircraft;
-    g.fillStyle = 'rgba(0,20,8,0.55)';
+    g.fillStyle = 'rgba(6,19,34,0.62)';
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = 'rgba(88,255,140,0.5)';
+    g.strokeStyle = 'rgba(223,241,254,0.54)';
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.arc(x, y, r / 2, 0, Math.PI * 2); g.stroke();
     const geo = fromECEF(a.pos);
     const { east, north } = enuFrame(geo.lat, geo.lon);

@@ -71,7 +71,7 @@ export const AIRCRAFT = {
     mass: 400000, S: 845, CL0: 0.12, CLa: 5.1, alphaStall: 0.25, CD0: 0.0175, k: 0.045,
     thrustMil: 1240000, thrustAB: 1240000, mach: (M) => 1 - 0.1 * M, designMach: 0.89,
     rates: { pitch: 0.12, roll: 0.5, yaw: 0.07 }, gMax: 2.5, gMin: -1, qRef: 9000, flaps: true,
-    gearHeight: 3.7, crashSink: 3, cockpit: [0, 2.6, -32.5], camDist: 110, weapons: { gun: 0, missiles: 0, bombs: 0, flares: 0 },
+    gearHeight: 6.5, crashSink: 3, cockpit: [0, 2.6, -32.5], camDist: 110, weapons: { gun: 0, missiles: 0, bombs: 0, flares: 0 },
     bodyRadius: 38
   }
 };

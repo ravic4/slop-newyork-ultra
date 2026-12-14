@@ -17,6 +17,7 @@ export const LOCATIONS = [
   { id: 'fjords', name: 'Norwegian fjords', lat: 61.1, lon: 6.6, alt: 1600, hdg: 70 },
   { id: 'space', name: 'Edge of space (35 km, Pacific)', lat: 28, lon: -150, alt: 35000, hdg: 90 },
   { id: 'edwards', name: 'Edwards lakebed (Mojave)', lat: 34.8, lon: -118.0, alt: 3000, hdg: 45 },
+  { id: 'deck', name: 'Atlantic carrier', lat: 36.6, lon: -70.5, alt: 20, hdg: 30, deck: true },
   { id: 'kitty', name: 'Kitty Hawk dunes', lat: 36.0, lon: -75.69, alt: 300, hdg: 0 }
 ];
 
@@ -46,11 +47,39 @@ function onCatapult(world, carrier) {
   return { carrier, local };
 }
 
+// Each leg is measured from the previous gate in metres and true degrees.
+// Broad, forgiving first gates give new pilots time to learn the controls.
+function circuit(id,title,aircraft,location,alt,speed,radius,legs,brief) {
+  const start = LOCATIONS.find(l => l.id === location);
+  return {
+    id,title,aircraft,brief,circuit:true,
+    time:Math.ceil(legs.reduce((total,[,length])=>total+length,0)/speed*2.3),
+    setup(){
+      let point=start;
+      const waypoints=legs.map(([hdg,length,rise=0],k)=>{
+        point=destination(point.lat,point.lon,hdg,length);
+        return {...point,alt:alt+rise,hdg,radius,label:'Gate '+(k+1)};
+      });
+      return {spawn:{lat:start.lat,lon:start.lon,alt,hdg:legs[0][0],speed},waypoints};
+    },
+    objectives:legs.map((_,wp)=>({kind:'gate',wp,radius,label:'Fly through gate '+(wp+1)+' of '+legs.length}))
+  };
+}
+
 export const MISSIONS = [
   {
     id: 'free', title: 'Free flight', aircraft: null, free: true,
     brief: 'Fly anything, anywhere on Earth. Pick an aircraft and a place.'
   },
+  circuit('alpine','Alpine Run','kestrel','alps',5250,225,430,
+    [[30,4000],[31,4000],[39,4600,80],[47,4800,120],[50,4100,90],[48,3800]],
+    'Follow six gates above the Matterhorn. Pull back with S to climb, press W to descend and bank with A or D. Keep the flight marker inside each ring.'),
+  circuit('harbor','Hudson Crossing','x57','nyc',850,80,230,
+    [[25,1450],[25,1550],[20,1550,25],[16,1800,40],[11,1800,70],[8,1800,100]],
+    'An electric sightseeing run north from New York Harbor. Hold a shallow climb and follow the rings toward Manhattan.'),
+  circuit('canyonRun','Canyon Express','kestrel','canyon',2930,205,385,
+    [[80,3400],[74,3700,-80],[67,4100,-140],[68,4100,-160],[74,4700,-120],[74,4300,-100],[69,4700]],
+    'Trace seven gates above the Grand Canyon. Follow the bearing and distance readout to find the next turn.'),
   {
     id: 'intercept', title: 'Atlantic Intercept', aircraft: 'kestrel',
     brief: 'Four hostile fighters are inbound toward the fleet. Shoot them all down, then land back aboard the carrier.',
@@ -239,7 +268,7 @@ export class MissionRunner {
       }
     } else setup = def.setup(w);
     this.setup = setup;
-    this.waypoints = (setup.waypoints || []).map((wp) => ({ ...wp, pos: toECEF(wp.lat, wp.lon, 0) }));
+    this.waypoints = (setup.waypoints || []).map((wp) => ({ ...wp, pos: toECEF(wp.lat, wp.lon, wp.alt || 0) }));
     this.objectives = (def.objectives || []).map((o) => ({ ...o, done: false, failed: false }));
     this.timeLeft = def.time ?? null;
     this.spawnPlayer(player);
@@ -275,7 +304,7 @@ export class MissionRunner {
   }
 
   update(dt, player, surf) {
-    if (!this.mission || this.mission.free) return;
+    if (!this.mission || this.mission.free || this.result || player.crashed) return;
     const w = this.world;
     if (this.timeLeft !== null && !this.result) {
       this.timeLeft -= dt;
@@ -299,6 +328,20 @@ export class MissionRunner {
       } else if (o.kind === 'distance' && o === cur) {
         const t = tagged[0];
         if (t && t.pos.distanceTo(player.pos) > o.dist) o.done = true;
+      } else if (o.kind === 'gate' && o === cur) {
+        const wp=this.waypoints[o.wp];
+        const dist=player.pos.distanceTo(wp.pos);
+        o.progress=(dist/1000).toFixed(1)+' km';
+        // Cross the gate plane within the disc, even if a time-warp step straddles it.
+        const delta=player.pos.clone().sub(wp.pos);
+        const next=destination(wp.lat, wp.lon, wp.hdg, 100);
+        const normal=toECEF(next.lat,next.lon,wp.alt).sub(wp.pos).normalize();
+        const along=delta.dot(normal);
+        if (o.last && o.last.dot(normal)*along <= 0) {
+          const f=o.last.dot(normal)/(o.last.dot(normal)-along || 1);
+          if (o.last.lerp(delta,f).length() <= o.radius) o.done=true;
+        } else if (dist < o.radius && Math.abs(along)<1) o.done=true;
+        o.last=delta;
       } else if (o.kind === 'reach' && (o === cur || o.optional)) {
         const wp = this.waypoints[o.wp];
         const d = distance(player.info.lat, player.info.lon, wp.lat, wp.lon);
@@ -317,10 +360,15 @@ export class MissionRunner {
       }
     }
     if (!this.result) {
+      // A protection objective stays live until the active objectives finish.
+      const active=this.objectives.filter(o=>!o.optional && o.kind!=='protect');
+      if (active.length && active.every(o=>o.done)) {
+        for (const o of this.objectives) if (o.kind==='protect' && !o.failed) o.done=true;
+      }
       const failed = this.objectives.find((o) => o.failed && !o.optional);
       if (failed) this.result = { win: false, text: `${failed.label}: failed` };
       else if (this.objectives.filter((o) => !o.optional).every((o) => o.done)) {
-        this.result = { win: true, text: `${this.kills} kills` };
+        this.result = { win: true, text: this.mission.circuit ? 'All gates cleared.' : 'All required objectives complete.' };
       }
     }
   }

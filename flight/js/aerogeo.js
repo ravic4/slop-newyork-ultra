@@ -20,17 +20,34 @@ function spline(p, v, s) {
   const t = (s - p[i]) / (p[i + 1] - p[i]);
   const v0 = v[Math.max(0, i - 1)], v1 = v[i], v2 = v[i + 1], v3 = v[Math.min(n - 1, i + 2)];
   // monotone-ish: clamp the tangents so bodies don't bulge between stations
-  const m1 = (v2 - v0) * 0.5 * (p[i + 1] - p[i]) / Math.max(1e-6, (p[Math.min(n - 1, i + 1)] - p[Math.max(0, i - 1)]) * 0.5);
-  const m2 = (v3 - v1) * 0.5 * (p[i + 1] - p[i]) / Math.max(1e-6, (p[Math.min(n - 1, i + 2)] - p[i]) * 0.5);
+  let m1 = (v2 - v0) * 0.5 * (p[i + 1] - p[i]) / Math.max(1e-6, (p[Math.min(n - 1, i + 1)] - p[Math.max(0, i - 1)]) * 0.5);
+  let m2 = (v3 - v1) * 0.5 * (p[i + 1] - p[i]) / Math.max(1e-6, (p[Math.min(n - 1, i + 2)] - p[i]) * 0.5);
+  // Bound both derivatives so a cylindrical section stays cylindrical.
+  const lim = 2 * Math.abs(v2 - v1);
+  m1 = (v2 - v1) * m1 <= 0 ? 0 : Math.sign(m1) * Math.min(lim, Math.abs(m1));
+  m2 = (v2 - v1) * m2 <= 0 ? 0 : Math.sign(m2) * Math.min(lim, Math.abs(m2));
   const t2 = t * t, t3 = t2 * t;
   return (2 * t3 - 3 * t2 + 1) * v1 + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * v2 + (t3 - t2) * m2;
 }
 
-const spow = (c, e) => Math.sign(c) * Math.abs(c) ** e;
+const spow = (c, e) => Math.abs(c) < 1e-10 ? 0 : Math.sign(c) * Math.abs(c) ** e;
+
+// Share normals along the texture seam while keeping separate UVs.
+function shadeRings(g, row) {
+  g.computeVertexNormals();
+  const v = new THREE.Vector3(), w = v.clone(), n = g.attributes.normal;
+  for (let i = 0; i < n.count; i += row) {
+    const j = i + row - 1;
+    v.fromBufferAttribute(n, i).add(w.fromBufferAttribute(n, j)).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+    n.setXYZ(j, v.x, v.y, v.z);
+  }
+  return g;
+}
 
 // stations: [{ z, w (half width), ht (height above axis), hb (depth below), y (axis height), n (squareness: 2 round,
 // 4+ boxy, <2 diamond), nb (squareness below; defaults to n) }], z increasing toward the tail
-export function loft(stations, { radial = 40, samples = 90, uRepeat = 1, vRepeat = 1 } = {}) {
+export function loft(stations, { radial = 40, samples = 90, uRepeat = 1, vRepeat = 1, caps = false } = {}) {
   const zs = stations.map((s) => s.z);
   const key = (k, d = 0) => stations.map((s) => (s[k] ?? d));
   const W = key('w'), HT = key('ht'), HB = stations.map((s) => s.hb ?? s.ht), Y = key('y'), N = key('n', 2), NB = stations.map((s) => s.nb ?? s.n ?? 2);
@@ -63,8 +80,21 @@ export function loft(stations, { radial = 40, samples = 90, uRepeat = 1, vRepeat
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+  shadeRings(g, row);
+  if (!caps) return g;
+  // The aft and forward bulkheads get independent normals and a uniform swatch.
+  const closed = [g];
+  for (const k of [0,samples]) {
+    const slice = pos.slice(k*row*3,(k+1)*row*3);
+    const cap = new THREE.BufferGeometry();
+    const faces = [];
+    for (let i=1;i<radial-1;i++) k ? faces.push(0,i,i+1) : faces.push(0,i+1,i);
+    cap.setAttribute('position',new THREE.Float32BufferAttribute(slice,3));
+    cap.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(row*2),2));
+    cap.setIndex(faces);
+    closed.push(cap);
+  }
+  return mergeAll(closed);
 }
 
 // NACA 4-digit: half thickness and camber line at chord fraction x (0..1)
@@ -98,11 +128,11 @@ export function panel(A, B, c0 = 0, c1 = 1, { spanSamples = 6, chordSamples = 22
     const s = sec(k);
     const pts = [];
     for (let i = 0; i < nc; i++) {
-      const { yt, yc } = naca(Math.max(1e-4, cs[i]), s.t, s.m);
+      const { yt, yc } = naca(cs[i], s.t, s.m);
       pts.push([s.x, s.y + (yc + yt) * s.c, s.z + cs[i] * s.c, cs[i]]);
     }
     for (let i = nc - 1; i >= 0; i--) {
-      const { yt, yc } = naca(Math.max(1e-4, cs[i]), s.t, s.m);
+      const { yt, yc } = naca(cs[i], s.t, s.m);
       pts.push([s.x, s.y + (yc - yt) * s.c, s.z + cs[i] * s.c, cs[i]]);
     }
     for (const [x, y, z, f] of pts) {
@@ -110,21 +140,29 @@ export function panel(A, B, c0 = 0, c1 = 1, { spanSamples = 6, chordSamples = 22
       uv.push(f * uRepeat, k * vRepeat);
     }
   }
+  // Separate the cap and cut vertices from the skins. Averaging their normals
+  // used to round every span station and expose a ridge in the highlights.
+  function quad(a, b, c, d) {
+    const k = pos.length / 3;
+    for (const i of [a, b, c, d]) {
+      pos.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      uv.push(uv[i * 2], uv[i * 2 + 1]);
+    }
+    idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+  }
   for (let j = 0; j < spanSamples; j++) {
     for (let i = 0; i < loopLen; i++) {
-      const i2 = (i + 1) % loopLen;
-      const a = j * loopLen + i, b = j * loopLen + i2, c = a + loopLen, d = b + loopLen;
-      idx.push(a, b, c, b, d, c);
+      const a = j * loopLen + i, b = j * loopLen + (i + 1) % loopLen;
+      if (i === nc - 1 || i === loopLen - 1) {
+        if ((i === nc - 1 && c1 < 1) || (i === loopLen - 1 && c0 > 0)) quad(a, b, a + loopLen, b + loopLen);
+      } else idx.push(a, b, a + loopLen, b, b + loopLen, a + loopLen);
     }
   }
-  // end caps (fan from the loop's mid-chord points)
   for (const j of [0, spanSamples]) {
-    const base = j * loopLen;
-    for (let i = 1; i < nc - 1; i++) {
-      const up0 = base + i, up1 = base + i + 1;
-      const lo0 = base + (loopLen - 1 - i), lo1 = base + (loopLen - 2 - i);
-      if (j === 0) idx.push(up0, lo0, up1, up1, lo0, lo1);
-      else idx.push(up0, up1, lo0, up1, lo1, lo0);
+    for (let i = 0; i < nc - 1; i++) {
+      const a = j * loopLen + i, b = j * loopLen + loopLen - 1 - i;
+      if (j === 0) quad(a, a + 1, b, b - 1);
+      else quad(a, b, a + 1, b - 1);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -146,7 +184,7 @@ export function wing(sections, { mirror = true, controls = [], spanSamples = 5, 
     const ctl = controls.find((c) => s >= c.from && s < c.to);
     const opts = { spanSamples, chordSamples, uRepeat: A.c * panelTex / 2, vRepeat: Math.hypot(B.x - A.x, B.y - A.y) * panelTex / 2 };
     if (ctl) {
-      parts.push(panel(A, B, 0, ctl.hinge - 0.01, opts));
+      parts.push(panel(A, B, 0, ctl.hinge - Math.min(0.003, 0.015 / A.c), opts));
       const g = panel(A, B, ctl.hinge, 1, { ...opts, chordSamples: 8 });
       const hingeA = new THREE.Vector3(A.x, A.y, A.z + A.c * ctl.hinge);
       const hingeB = new THREE.Vector3(B.x, B.y, B.z + B.c * ctl.hinge);
@@ -177,7 +215,6 @@ export function mirrorX(geo) {
   const idx = g.index.array;
   for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
   g.index.needsUpdate = true;
-  g.computeVertexNormals();
   return g;
 }
 
@@ -233,8 +270,7 @@ export function revolve(profile, segments = 32, uRepeat = 1) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+  return shadeRings(g, row);
 }
 
 // --- Surface finish -------------------------------------------------------------------------------------------
@@ -250,32 +286,32 @@ export function panelTexture() {
   g.fillRect(0, 0, S, S);
   // subtle panel-to-panel tone differences
   const rnd = mulberry(7);
-  for (let y = 0; y < S; y += 128) {
+  for (let y = 0; y < S; y += 256) {
     let x = 0;
     while (x < S) {
       const w = 96 + Math.floor(rnd() * 4) * 32;
-      const v = 232 + Math.floor(rnd() * 20);
+      const v = 243 + Math.floor(rnd() * 12);
       g.fillStyle = `rgb(${v},${v},${v})`;
-      g.fillRect(x, y, w, 128);
+      g.fillRect(x, y, w, 256);
       x += w;
     }
   }
   // seams
-  g.strokeStyle = 'rgba(40,40,40,0.75)';
+  g.strokeStyle = 'rgba(40,40,40,0.46)';
   g.lineWidth = 2;
-  for (let y = 0; y <= S; y += 128) { g.beginPath(); g.moveTo(0, y); g.lineTo(S, y); g.stroke(); }
-  for (let y = 0; y < S; y += 128) {
+  for (let y = 0; y <= S; y += 256) { g.beginPath(); g.moveTo(0, y); g.lineTo(S, y); g.stroke(); }
+  for (let y = 0; y < S; y += 256) {
     let x = 0;
     const r2 = mulberry(y + 3);
     while (x < S) {
       const w = 96 + Math.floor(r2() * 4) * 32;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 128); g.stroke();
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 256); g.stroke();
       x += w;
     }
   }
   // fasteners along the seams
   g.fillStyle = 'rgba(60,60,60,0.55)';
-  for (let y = 0; y <= S; y += 128) for (let x = 6; x < S; x += 12) { g.beginPath(); g.arc(x, y + 6, 1.4, 0, TAU); g.fill(); }
+  for (let y = 0; y <= S; y += 256) for (let x = 6; x < S; x += 12) { g.beginPath(); g.arc(x, y + 6, 1.4, 0, TAU); g.fill(); }
   // access hatches
   g.strokeStyle = 'rgba(40,40,40,0.6)';
   g.lineWidth = 1.5;
@@ -312,14 +348,14 @@ function mulberry(a) {
 // A material with the panel finish: `color`, `rough`ness, `metal`ness, panel `scale` (panels per metre)
 export function skin(color, { rough = 0.55, metal = 0.2, clearcoat = 0, bump = 0.6 } = {}) {
   const tex = panelTexture();
-  const opts = { color, roughness: rough, metalness: metal, map: tex, bumpMap: tex, bumpScale: bump };
+  const opts = { color, roughness: rough, metalness: metal, map: tex, bumpMap: tex, bumpScale: bump * 0.006 };
   if (clearcoat > 0) return new THREE.MeshPhysicalMaterial({ ...opts, clearcoat, clearcoatRoughness: 0.12 });
   return new THREE.MeshStandardMaterial(opts);
 }
 
 // Glass with a gold or clear tint that reflects the environment
-export function glass(tint = 0x3a3220) {
-  return new THREE.MeshPhysicalMaterial({ color: tint, metalness: 0.6, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.6 });
+export function glass(tint = 0x102231) {
+  return new THREE.MeshPhysicalMaterial({ color: tint, metalness: 0.48, roughness: 0.105, clearcoat: 1, clearcoatRoughness: 0.075, envMapIntensity: 1.35 });
 }
 
 // A soft glow sprite texture for navigation lights and strobes
